@@ -8,17 +8,8 @@ const Sidebar = ({ activeTab, onTabChange, isOpen, onClose }) => {
     { id: 'video', label: 'Live Video' },
   ];
 
-  const hmi32Items = [
-    { id: 'hmi32-monitor', label: 'HMI32 Monitor' },
-    { id: 'machine-info', label: 'Machine Info' },
-    { id: 'reports', label: 'Reports' },
-    { id: 'tbtrack-vehicles', label: 'GPS Vehicles' },
-  ];
-
   const [isMdvrExpanded, setIsMdvrExpanded] = useState(true);
-  const [isHmi32Expanded, setIsHmi32Expanded] = useState(false);
   const isMdvrActive = mdvrItems.some((item) => item.id === activeTab);
-  const isHmi32Active = hmi32Items.some((item) => item.id === activeTab);
 
   const handleLogout = () => {
     localStorage.removeItem('authToken');
@@ -53,48 +44,17 @@ const Sidebar = ({ activeTab, onTabChange, isOpen, onClose }) => {
           <nav className="space-y-2">
             <button
               onClick={() => setIsMdvrExpanded((v) => !v)}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-lg transition-colors duration-200 ${
+              className={`w-full flex items-center px-4 py-3 rounded-lg transition-colors duration-200 ${
                 isMdvrActive
                   ? 'bg-indigo-600 text-white'
                   : 'text-black hover:bg-gray-100 hover:text-black'
               }`}
             >
               <span className="font-medium">MDVR</span>
-              <span className="text-sm">{isMdvrExpanded ? '▼' : '▶'}</span>
             </button>
 
             {isMdvrExpanded &&
               mdvrItems.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    onTabChange(item.id);
-                    onClose();
-                  }}
-                  className={`w-full flex items-center px-4 py-3 pl-10 rounded-lg transition-colors duration-200 ${
-                    activeTab === item.id
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-black hover:bg-gray-100 hover:text-black'
-                  }`}
-                >
-                  <span className="font-medium">{item.label}</span>
-                </button>
-              ))}
-
-            <button
-              onClick={() => setIsHmi32Expanded((v) => !v)}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-lg transition-colors duration-200 ${
-                isHmi32Active
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-black hover:bg-gray-100 hover:text-black'
-              }`}
-            >
-              <span className="font-medium">HMI32</span>
-              <span className="text-sm">{isHmi32Expanded ? '▼' : '▶'}</span>
-            </button>
-
-            {isHmi32Expanded &&
-              hmi32Items.map((item) => (
                 <button
                   key={item.id}
                   onClick={() => {

@@ -57,32 +57,6 @@ const Dashboard = () => {
     }
   };
 
-  const fetchHmi32Latest = async () => {
-    try {
-      setHmi32Error('');
-      const response = await fetch(apiUrl('/api/hmi32/latest'), {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json'
-        }
-      });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || data.success === false) {
-        setHmi32Error(data.message || 'Failed to fetch HMI32 data');
-        setHmi32Latest([]);
-        return;
-      }
-
-      const rows = Array.isArray(data.data) ? data.data : data.data ? [data.data] : [];
-      setHmi32Latest(rows);
-    } catch (err) {
-      setHmi32Error('Failed to fetch HMI32 data');
-      setHmi32Latest([]);
-      console.error('HMI32 fetch error:', err);
-    }
-  };
-
   const handleLogout = () => {
     localStorage.removeItem('authToken');
     window.location.reload();

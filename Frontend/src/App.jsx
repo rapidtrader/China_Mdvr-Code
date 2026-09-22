@@ -5,19 +5,12 @@ import GpsData from './components/GpsData';
 import DeviceStatus from './components/DeviceStatus';
 import LiveVideo from './components/LiveVideo';
 import Sidebar from './components/Sidebar';
-import Hmi32Monitor from './components/Hmi32Monitor';
-import MachineInfoPage from './components/MachineInfoPage';
-import ReportsPage from './components/ReportsPage';
-import TbtrackVehiclesPage from './components/TbtrackVehiclesPage';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import './App.css';
 
-// Tabs jo bina login ke accessible hain
-const PUBLIC_TABS = ['hmi32-monitor', 'machine-info', 'reports', 'tbtrack-vehicles'];
-
 function AppContent() {
   const { isAuthenticated, loading } = useAuth();
-  const [activeTab, setActiveTab] = useState('hmi32-monitor');
+  const [activeTab, setActiveTab] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showLogin, setShowLogin] = useState(false);
 
@@ -32,9 +25,8 @@ function AppContent() {
     );
   }
 
-  // MDVR tabs ke liye login required
   const handleTabChange = (tab) => {
-    if (!PUBLIC_TABS.includes(tab) && !isAuthenticated) {
+    if (!isAuthenticated) {
       setShowLogin(true);
       return;
     }
@@ -42,38 +34,31 @@ function AppContent() {
     setShowLogin(false);
   };
 
-  // Login form show karo
   if (showLogin && !isAuthenticated) {
     return <LoginForm onBack={() => setShowLogin(false)} />;
   }
 
+  if (!isAuthenticated) {
+    return <LoginForm />;
+  }
+
   const renderContent = () => {
     switch (activeTab) {
-      case 'hmi32-monitor':
-        return <Hmi32Monitor />;
-      case 'machine-info':
-        return <MachineInfoPage />;
-      case 'reports':
-        return <ReportsPage />;
-      case 'tbtrack-vehicles':
-        return <TbtrackVehiclesPage />;
-      // MDVR tabs — login required
       case 'dashboard':
-        return isAuthenticated ? <Dashboard /> : <Hmi32Monitor />;
+        return <Dashboard />;
       case 'gps':
-        return isAuthenticated ? <GpsData /> : <Hmi32Monitor />;
+        return <GpsData />;
       case 'status':
-        return isAuthenticated ? <DeviceStatus /> : <Hmi32Monitor />;
+        return <DeviceStatus />;
       case 'video':
-        return isAuthenticated ? <LiveVideo /> : <Hmi32Monitor />;
+        return <LiveVideo />;
       default:
-        return <Hmi32Monitor />;
+        return <Dashboard />;
     }
   };
 
   return (
     <div className="flex h-screen bg-white relative">
-      {/* Mobile Header */}
       <div className="lg:hidden fixed top-0 left-0 right-0 bg-white border-b border-gray-200 z-30">
         <div className="flex items-center justify-between p-4">
           <button
@@ -89,17 +74,13 @@ function AppContent() {
         </div>
       </div>
 
-      {/* Sidebar */}
       <Sidebar
         activeTab={activeTab}
         onTabChange={handleTabChange}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
-        isAuthenticated={isAuthenticated}
-        onLoginClick={() => setShowLogin(true)}
       />
 
-      {/* Main Content */}
       <div className="flex-1 overflow-auto bg-white lg:ml-0">
         <div className="pt-16 lg:pt-0">
           {renderContent()}
