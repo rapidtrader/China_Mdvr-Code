@@ -54,5 +54,5 @@ export const getSocketUrl = () => {
   const base = getEffectiveBase();
   if (base) return base;
   if (typeof window !== 'undefined') return window.location.origin;
-  return 'http://localhost:3001';
+  return 'http://127.0.0.1:4001';
 };

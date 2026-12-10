@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Hls from 'hls.js';
 import flvjs from 'flv.js';
 import { apiUrl } from '../api';
+import { useMdvrLive } from '../hooks/useMdvrLive';
 
 const getVideoListFromResponse = (videoResult) => {
   const possibleLists = [
@@ -360,6 +361,10 @@ const LiveVideo = () => {
   const [deviceIds, setDeviceIds] = useState([]);
   const [isChannelDropdownOpen, setIsChannelDropdownOpen] = useState(false);
   const orderedVideoData = useMemo(() => sortOnlineChannelsFirst(videoData), [videoData]);
+  const { connected: socketLive, gpsList, statusList, updatedAt } = useMdvrLive(deviceIds, token);
+  const liveGps = gpsList.find((row) => row.deviceId === selectedDevice) || gpsList[0];
+  const liveStatus =
+    statusList.find((row) => row.deviceId === selectedDevice) || statusList[0];
 
   useEffect(() => {
     // Get token from localStorage
@@ -384,41 +389,6 @@ const LiveVideo = () => {
 
   //   return () => clearInterval(interval);
   // }, [selectedDevice, token, selectedChannels]);
-
-  // Set up GPS data auto-refresh every 15 seconds
-  useEffect(() => {
-    if (!token || deviceIds.length === 0) return;
-
-    const fetchGpsData = async () => {
-      try {
-        const response = await fetch(apiUrl('/api/gps/latest'), {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ deviceIds })
-        });
-
-        const result = await response.json();
-        if (result.success) {
-          console.log('GPS data auto-fetched and saved:', result.data);
-        } else {
-          console.error('GPS data auto-fetch failed:', result.message);
-        }
-      } catch (error) {
-        console.error('GPS data auto-fetch error:', error);
-      }
-    };
-
-    // Initial GPS fetch
-    fetchGpsData();
-
-    // Set up 15-second interval for GPS data
-    const gpsInterval = setInterval(fetchGpsData, 15000);
-
-    return () => clearInterval(gpsInterval);
-  }, [token, deviceIds]);
 
   const fetchDeviceData = async (authToken) => {
     try {
@@ -505,19 +475,11 @@ const LiveVideo = () => {
   };
 
   const fetchBestPreviewForChannels = async (authToken, deviceId, channelList) => {
-    const results = await Promise.allSettled(
-      [2, 1].map((playFormat) => requestPreview(authToken, deviceId, channelList, playFormat, 0))
-    );
-
     let lastError = '';
     let webrtcOnlyVideos = [];
 
-    for (const result of results) {
-      if (result.status !== 'fulfilled') {
-        lastError = result.reason?.message || lastError;
-        continue;
-      }
-      const videoResult = result.value;
+    for (const playFormat of [2, 1]) {
+      const videoResult = await requestPreview(authToken, deviceId, channelList, playFormat, 0);
       if (!isVendorPreviewSuccess(videoResult)) {
         lastError = getPreviewFailureMessage(videoResult) || lastError;
         continue;
@@ -528,6 +490,9 @@ const LiveVideo = () => {
         return { videos: videoList, lastError: '' };
       }
       if (webrtcOnlyVideos.length === 0) webrtcOnlyVideos = videoList;
+      if (webrtcOnlyVideos.length > 0) {
+        return { videos: webrtcOnlyVideos, lastError: '' };
+      }
     }
 
     return { videos: webrtcOnlyVideos, lastError };
@@ -604,7 +569,8 @@ const LiveVideo = () => {
       });
 
       const missing = sortedChannels.filter((ch) => !mergedByChannel.has(ch));
-      if (missing.length > 0) {
+      const skipPerChannelRetry = /timeout/i.test(lastError);
+      if (missing.length > 0 && !skipPerChannelRetry) {
         const queue = [...missing];
         const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
           while (queue.length > 0) {
@@ -729,6 +695,16 @@ const LiveVideo = () => {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Live Video Preview</h1>
           <p className="text-gray-600 mt-1 text-sm sm:text-base">Real-time video streaming from MDVR devices</p>
+          <p className="mt-1 text-xs text-gray-500">
+            Socket {socketLive ? 'live' : 'connecting…'}
+            {updatedAt ? ` · ${new Date(updatedAt).toLocaleTimeString()}` : ''}
+            {liveStatus
+              ? ` · ${liveStatus.state === 1 ? 'Device Online' : 'Device Offline'} · ACC ${liveStatus.accState === 0 ? 'OFF' : 'ON'}`
+              : ''}
+            {liveGps?.gps
+              ? ` · ${Number(liveGps.gps.latitude).toFixed(5)}, ${Number(liveGps.gps.longitude).toFixed(5)} · ${liveGps.gps.speed ?? 0} km/h`
+              : ''}
+          </p>
         </div>
         <button
           onClick={handleRefresh}

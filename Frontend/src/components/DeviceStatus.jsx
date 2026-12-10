@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react';
 import { apiUrl } from '../api';
+import { useMdvrLive } from '../hooks/useMdvrLive';
 
 const DeviceStatus = () => {
   const [statusData, setStatusData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [token, setToken] = useState('');
+  const [deviceIds, setDeviceIds] = useState([]);
+  const { connected: socketLive, statusList } = useMdvrLive(deviceIds, token);
 
   useEffect(() => {
-    // Get token from localStorage
     const storedToken = localStorage.getItem('authToken');
     if (!storedToken) {
       setError('No authentication token found. Please login again.');
@@ -17,23 +19,20 @@ const DeviceStatus = () => {
     }
     
     setToken(storedToken);
-    fetchStatusData(storedToken);
-
-    // Set up auto-refresh interval (every 1 minute)
-    const interval = setInterval(() => {
-      fetchStatusData(storedToken);
-    }, 60000);
-
-    // Cleanup interval on component unmount
-    return () => clearInterval(interval);
+    fetchDeviceIds(storedToken);
   }, []);
 
-  const fetchStatusData = async (authToken) => {
+  useEffect(() => {
+    if (statusList.length === 0) return;
+    setStatusData(statusList);
+    setLoading(false);
+  }, [statusList]);
+
+  const fetchDeviceIds = async (authToken) => {
     try {
       setLoading(true);
       setError('');
 
-      // First get device data to get device IDs
       const deviceResponse = await fetch(apiUrl('/api/devices'), {
         method: 'GET',
         headers: {
@@ -43,50 +42,26 @@ const DeviceStatus = () => {
       });
 
       const deviceData = await deviceResponse.json();
-      
-      if (!deviceData.success || !deviceData.data?.data?.list) {
+      const list = deviceData.data?.data?.list || deviceData.data?.list || [];
+
+      if (!deviceData.success || list.length === 0) {
         setError('Failed to fetch device data');
         setLoading(false);
         return;
       }
 
-      const deviceIds = deviceData.data.data.list.map(device => device.deviceId);
-      
-      if (deviceIds.length === 0) {
-        setError('No devices found');
-        setLoading(false);
-        return;
-      }
-
-      // Now fetch device status for these devices
-      const statusResponse = await fetch(apiUrl('/api/device/states'), {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${authToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ deviceIds })
-      });
-
-      const statusResult = await statusResponse.json();
-
-      if (statusResult.success) {
-        setStatusData(statusResult.data?.data?.list || []);
-        console.log('Real device status data fetched:', statusResult.data);
-      } else {
-        setError(statusResult.message || 'Failed to fetch device status');
-      }
+      setDeviceIds(list.map((device) => device.deviceId));
+      setLoading(false);
     } catch (err) {
       setError('Network error. Please try again.');
       console.error('Device status fetch error:', err);
-    } finally {
       setLoading(false);
     }
   };
 
   const handleRefresh = () => {
     if (token) {
-      fetchStatusData(token);
+      fetchDeviceIds(token);
     }
   };
 
@@ -144,7 +119,9 @@ const DeviceStatus = () => {
       <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center mb-4 sm:mb-6 space-y-4 sm:space-y-0">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Device Status</h1>
-          <p className="text-gray-600 mt-1 text-sm sm:text-base">Real-time device status monitoring</p>
+          <p className="text-gray-600 mt-1 text-sm sm:text-base">
+            {socketLive ? 'Live socket connected' : 'Connecting live socket…'}
+          </p>
         </div>
         <button
           onClick={handleRefresh}

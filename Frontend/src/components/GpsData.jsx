@@ -2,18 +2,21 @@ import { useState, useEffect } from 'react';
 import { apiUrl } from '../api';
 import { reverseGeocode } from '../utils/geocode';
 import GpsTrackingTrail from './GpsTrackingTrail';
+import { useMdvrLive } from '../hooks/useMdvrLive';
 
 const GpsData = () => {
   const [gpsData, setGpsData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [token, setToken] = useState('');
+  const [deviceIds, setDeviceIds] = useState([]);
   const [addresses, setAddresses] = useState({});
   const [viewMode, setViewMode] = useState('cards'); // 'cards', 'live', 'history', 'trail'
   const [historyData, setHistoryData] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const [selectedDeviceForTrail, setSelectedDeviceForTrail] = useState('');
+  const { connected: socketLive, gpsList } = useMdvrLive(deviceIds, token);
 
   useEffect(() => {
     const storedToken = localStorage.getItem('authToken');
@@ -24,16 +27,14 @@ const GpsData = () => {
     }
     
     setToken(storedToken);
-    fetchGpsData(storedToken);
-
-    // Set up auto-refresh interval (every 1 minute)
-    const interval = setInterval(() => {
-      fetchGpsData(storedToken);
-    }, 60000);
-
-    // Cleanup interval on component unmount
-    return () => clearInterval(interval);
+    fetchDeviceIds(storedToken);
   }, []);
+
+  useEffect(() => {
+    if (gpsList.length === 0) return;
+    setGpsData(gpsList);
+    setLoading(false);
+  }, [gpsList]);
 
   // Fetch addresses for GPS coordinates
   useEffect(() => {
@@ -63,12 +64,11 @@ const GpsData = () => {
     }
   }, [gpsData]);
 
-  const fetchGpsData = async (authToken) => {
+  const fetchDeviceIds = async (authToken) => {
     try {
       setLoading(true);
       setError('');
 
-      // First get device data to get device IDs
       const deviceResponse = await fetch(apiUrl('/api/devices'), {
         method: 'GET',
         headers: {
@@ -78,52 +78,26 @@ const GpsData = () => {
       });
 
       const deviceData = await deviceResponse.json();
-      
-      if (!deviceData.success || !deviceData.data?.data?.list) {
+      const list = deviceData.data?.data?.list || deviceData.data?.list || [];
+
+      if (!deviceData.success || list.length === 0) {
         setError('Failed to fetch device data');
         setLoading(false);
         return;
       }
 
-      const deviceIds = deviceData.data.data.list.map(device => device.deviceId);
-      
-      if (deviceIds.length === 0) {
-        setError('No devices found');
-        setLoading(false);
-        return;
-      }
-
-      // Now fetch GPS data for these devices
-      const gpsResponse = await fetch(apiUrl('/api/gps/latest'), {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${authToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ deviceIds })
-      });
-
-      const gpsResult = await gpsResponse.json();
-
-      if (gpsResult.success) {
-        // Handle real API response structure
-        const gpsList = gpsResult.data?.data?.list || [];
-        setGpsData(gpsList);
-        console.log('Real GPS data fetched:', gpsResult.data);
-      } else {
-        setError(gpsResult.message || 'Failed to fetch GPS data');
-      }
+      setDeviceIds(list.map((device) => device.deviceId));
+      setLoading(false);
     } catch (err) {
       setError('Network error. Please try again.');
       console.error('GPS fetch error:', err);
-    } finally {
       setLoading(false);
     }
   };
 
   const handleRefresh = () => {
     if (token) {
-      fetchGpsData(token);
+      fetchDeviceIds(token);
     }
   };
 
@@ -538,7 +512,9 @@ const GpsData = () => {
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
               GPS Data Module
             </h1>
-            <p className="text-gray-600 mt-2 text-sm sm:text-base lg:text-lg">Choose between Live tracking and Historical data</p>
+            <p className="text-gray-600 mt-2 text-sm sm:text-base lg:text-lg">
+              {socketLive ? 'Live socket connected — GPS updates every few seconds' : 'Connecting live socket…'}
+            </p>
           </div>
           <button
             onClick={handleRefresh}

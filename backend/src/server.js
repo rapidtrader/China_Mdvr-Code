@@ -22,13 +22,14 @@ const VENDOR_API_BASE = (process.env.VENDOR_API_BASE_URL || 'http://www.chinamdv
   /\/$/,
   ''
 );
-const PREVIEW_VIDEO_TIMEOUT_MS = Number(process.env.PREVIEW_VIDEO_TIMEOUT_MS || 8000);
+const PREVIEW_VIDEO_TIMEOUT_MS = Number(process.env.PREVIEW_VIDEO_TIMEOUT_MS || 20000);
 const PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS = Number(
-  process.env.PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS || 10000
+  process.env.PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS || 20000
 );
 const PREVIEW_VIDEO_URLS = [
   process.env.PREVIEW_VIDEO_URL || `${VENDOR_API_BASE}/api/v1/media/previewVideo`,
-  process.env.PREVIEW_VIDEO_URL_FALLBACK || ''
+  process.env.PREVIEW_VIDEO_URL_FALLBACK ||
+    'https://www.chinamdvr.com:9367/api/v1/media/previewVideo'
 ].filter((url, index, all) => url && all.indexOf(url) === index);
 
 const postVendorPreviewVideo = async (body, token) => {
@@ -38,20 +39,29 @@ const postVendorPreviewVideo = async (body, token) => {
     const previewUrl = PREVIEW_VIDEO_URLS[i];
     const isHttps = previewUrl.startsWith('https://');
     const timeoutMs = i === 0 ? PREVIEW_VIDEO_TIMEOUT_MS : PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS;
-    try {
-      const response = await axios.post(previewUrl, body, {
-        headers: {
-          'X-Token': token,
-          'Content-Type': 'application/json'
-        },
-        timeout: timeoutMs,
-        validateStatus: () => true,
-        ...(isHttps ? { httpsAgent: webrtcHttpsInsecureAgent } : {})
-      });
-      return { response, previewUrl };
-    } catch (error) {
-      lastError = error;
-      console.warn(`previewVideo failed via ${previewUrl}:`, error.message);
+    const attempts = i === 0 ? 2 : 1;
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const response = await axios.post(previewUrl, body, {
+          headers: {
+            'X-Token': token,
+            'Content-Type': 'application/json'
+          },
+          timeout: timeoutMs,
+          validateStatus: () => true,
+          ...(isHttps ? { httpsAgent: webrtcHttpsInsecureAgent } : {})
+        });
+        return { response, previewUrl };
+      } catch (error) {
+        lastError = error;
+        const isTimeout = error.code === 'ECONNABORTED' || /timeout/i.test(error.message || '');
+        console.warn(
+          `previewVideo ${isTimeout ? 'timeout' : 'failed'} via ${previewUrl} (attempt ${attempt}/${attempts}):`,
+          error.message
+        );
+        if (!isTimeout) break;
+      }
     }
   }
 
@@ -137,7 +147,7 @@ const assertAllowedWebRtcSdpUrl = (rawUrl) => {
 };
 
 // Middleware
-const corsOrigins = ['http://localhost:5173', 'http://127.0.0.1:5174', 'http://localhost:3001', 'http://localhost:3000', 'http://127.0.0.1:3000', 'https://ops.dynacleanindustries.com', 'http://ops.dynacleanindustries.com'];
+const corsOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://127.0.0.1:5174', 'http://localhost:4001', 'http://localhost:3001', 'http://localhost:3000', 'http://127.0.0.1:3000', 'https://ops.dynacleanindustries.com', 'http://ops.dynacleanindustries.com'];
 app.use(cors({
   origin: corsOrigins,
   credentials: true,
@@ -286,10 +296,106 @@ const handleMachineEvent = async (event, payload) => {
   }
 };
 
+const mdvrSubscribers = new Map();
+
+const vendorGpsUrl = () => `${VENDOR_API_BASE}/api/v2/gps/getLatestGPS`;
+const vendorStatusUrl = () => `${VENDOR_API_BASE}/api/v1/device/states`;
+
+const pullVendorMdvrLive = async (token, deviceIds) => {
+  const ids = Array.isArray(deviceIds) ? deviceIds.filter(Boolean) : [];
+  if (!token || ids.length === 0) {
+    return { gps: null, status: null };
+  }
+
+  const headers = { 'X-Token': token, 'Content-Type': 'application/json' };
+  const [gpsResult, statusResult] = await Promise.allSettled([
+    axios.post(vendorGpsUrl(), { deviceIds: ids }, { headers, timeout: 8000 }),
+    axios.post(vendorStatusUrl(), { deviceIds: ids }, { headers, timeout: 8000 })
+  ]);
+
+  const gps = gpsResult.status === 'fulfilled' ? gpsResult.value.data : null;
+  const status = statusResult.status === 'fulfilled' ? statusResult.value.data : null;
+
+  if (gps) {
+    saveGpsData('Apitest1', gps).catch((err) => {
+      console.error('Socket GPS save failed:', err.message);
+    });
+  }
+  if (status) {
+    saveDeviceStatusData('Apitest1', status).catch((err) => {
+      console.error('Socket status save failed:', err.message);
+    });
+  }
+
+  return { gps, status };
+};
+
+const emitMdvrLiveToSocket = async (socket, sub) => {
+  const { gps, status } = await pullVendorMdvrLive(sub.token, sub.deviceIds);
+  if (gps) socket.emit('mdvr:gps', { success: true, data: gps, ts: Date.now() });
+  if (status) socket.emit('mdvr:status', { success: true, data: status, ts: Date.now() });
+};
+
+const flushMdvrLive = async () => {
+  if (mdvrSubscribers.size === 0) return;
+
+  const groups = new Map();
+  for (const [socketId, sub] of mdvrSubscribers.entries()) {
+    const key = `${sub.token}::${[...sub.deviceIds].sort().join(',')}`;
+    if (!groups.has(key)) groups.set(key, { ...sub, socketIds: [] });
+    groups.get(key).socketIds.push(socketId);
+  }
+
+  await Promise.all(
+    [...groups.values()].map(async (group) => {
+      try {
+        const payload = await pullVendorMdvrLive(group.token, group.deviceIds);
+        group.socketIds.forEach((socketId) => {
+          const target = io.sockets.sockets.get(socketId);
+          if (!target) return;
+          if (payload.gps) target.emit('mdvr:gps', { success: true, data: payload.gps, ts: Date.now() });
+          if (payload.status) {
+            target.emit('mdvr:status', { success: true, data: payload.status, ts: Date.now() });
+          }
+        });
+      } catch (error) {
+        console.error('MDVR socket live flush failed:', error.message);
+      }
+    })
+  );
+};
+
+setInterval(() => {
+  flushMdvrLive().catch(() => {});
+}, Number(process.env.MDVR_SOCKET_POLL_MS || 5000));
+
 io.on('connection', (socket) => {
   socket.onAny((event, payload) => {
     if (typeof event !== 'string' || !event.startsWith('machine:')) return;
     handleMachineEvent(event, payload).catch(() => {});
+  });
+
+  socket.on('mdvr:subscribe', (payload = {}) => {
+    const token = typeof payload.token === 'string' ? payload.token : '';
+    const deviceIds = Array.isArray(payload.deviceIds)
+      ? payload.deviceIds.map((id) => String(id)).filter(Boolean)
+      : [];
+    if (!token || deviceIds.length === 0) {
+      socket.emit('mdvr:error', { message: 'token and deviceIds required' });
+      return;
+    }
+    mdvrSubscribers.set(socket.id, { token, deviceIds });
+    emitMdvrLiveToSocket(socket, { token, deviceIds }).catch((err) => {
+      console.error('MDVR subscribe push failed:', err.message);
+    });
+  });
+
+  socket.on('mdvr:unsubscribe', () => {
+    mdvrSubscribers.delete(socket.id);
+  });
+
+  socket.on('disconnect', () => {
+    mdvrSubscribers.delete(socket.id);
   });
 });
 
@@ -1375,7 +1481,7 @@ app.post('/api/media/previewVideo', async (req, res) => {
     const upstreamStatus = error.response?.status;
     const upstreamData = error.response?.data;
     const isTimeout = error.code === 'ECONNABORTED' || /timeout/i.test(error.message || '');
-    console.error('Video preview error:', {
+    console.warn('Video preview error:', {
       message: error.message,
       upstreamStatus,
       upstreamData
