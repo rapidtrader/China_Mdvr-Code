@@ -1,20 +1,25 @@
 import { useState } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
+import { MDVR_NAV_ITEMS } from '../navigation';
 
-const Sidebar = ({ activeTab, onTabChange, isOpen, onClose }) => {
-  const mdvrItems = [
-    { id: 'dashboard', label: 'Dashboard' },
-    { id: 'gps', label: 'Latest GPS Data' },
-    { id: 'status', label: 'Device Status' },
-    { id: 'video', label: 'Live Video' },
-  ];
+const Sidebar = ({ isOpen, onClose }) => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { logout } = useAuth();
 
   const [isMdvrExpanded, setIsMdvrExpanded] = useState(true);
-  const isMdvrActive = mdvrItems.some((item) => item.id === activeTab);
+  const isMdvrActive = MDVR_NAV_ITEMS.some((item) => location.pathname === item.path);
 
   const handleLogout = () => {
-    localStorage.removeItem('authToken');
-    window.location.reload();
+    logout();
+    navigate('/login', { replace: true });
   };
+
+  const linkClass = ({ isActive }) =>
+    `w-full flex items-center px-4 py-3 pl-10 rounded-lg transition-colors duration-200 ${
+      isActive ? 'bg-indigo-600 text-white' : 'text-black hover:bg-gray-100 hover:text-black'
+    }`;
 
   return (
     <>
@@ -22,6 +27,7 @@ const Sidebar = ({ activeTab, onTabChange, isOpen, onClose }) => {
         <div
           className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
           onClick={onClose}
+          role="presentation"
         />
       )}
 
@@ -34,8 +40,10 @@ const Sidebar = ({ activeTab, onTabChange, isOpen, onClose }) => {
           <div className="flex items-center justify-between mb-8">
             <h2 className="text-xl font-bold text-black">MDVR System</h2>
             <button
+              type="button"
               onClick={onClose}
               className="lg:hidden p-2 rounded-md hover:bg-gray-100 text-black font-bold"
+              aria-label="Close menu"
             >
               ✕
             </button>
@@ -43,6 +51,7 @@ const Sidebar = ({ activeTab, onTabChange, isOpen, onClose }) => {
 
           <nav className="space-y-2">
             <button
+              type="button"
               onClick={() => setIsMdvrExpanded((v) => !v)}
               className={`w-full flex items-center px-4 py-3 rounded-lg transition-colors duration-200 ${
                 isMdvrActive
@@ -54,21 +63,15 @@ const Sidebar = ({ activeTab, onTabChange, isOpen, onClose }) => {
             </button>
 
             {isMdvrExpanded &&
-              mdvrItems.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    onTabChange(item.id);
-                    onClose();
-                  }}
-                  className={`w-full flex items-center px-4 py-3 pl-10 rounded-lg transition-colors duration-200 ${
-                    activeTab === item.id
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-black hover:bg-gray-100 hover:text-black'
-                  }`}
+              MDVR_NAV_ITEMS.map((item) => (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  className={linkClass}
+                  onClick={onClose}
                 >
                   <span className="font-medium">{item.label}</span>
-                </button>
+                </NavLink>
               ))}
           </nav>
         </div>
@@ -83,6 +86,7 @@ const Sidebar = ({ activeTab, onTabChange, isOpen, onClose }) => {
           </div>
 
           <button
+            type="button"
             onClick={handleLogout}
             className="w-full bg-red-600 hover:bg-red-700 text-white font-medium py-2 px-4 rounded"
           >

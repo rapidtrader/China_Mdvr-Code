@@ -1,9 +1,12 @@
 import { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { apiUrl } from '../api';
 
-const LoginForm = ({ onBack }) => {
+const LoginForm = () => {
   const { login } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [formData, setFormData] = useState({
     username: '',
     password: ''
@@ -94,7 +97,8 @@ const LoginForm = ({ onBack }) => {
         
         if (authToken) {
           login(authToken);
-          console.log('Login successful, token stored:', authToken);
+          const redirectTo = location.state?.from?.pathname || '/dashboard';
+          navigate(redirectTo, { replace: true });
         } else {
           setError('Login successful but no token received');
           console.log('No token found in any expected location');

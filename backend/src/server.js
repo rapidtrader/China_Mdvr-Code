@@ -17,10 +17,46 @@ const app = express();
 const httpServer = http.createServer(app);
 const PORT = process.env.PORT || 3001;
 
-// Vendor HTTPS media API base (Nov 2025+ previews often exposed on :9367)
-const PREVIEW_VIDEO_URL =
-  process.env.PREVIEW_VIDEO_URL ||
-  'https://www.chinamdvr.com:9367/api/v1/media/previewVideo';
+// TL Simba API :9337 (apidemo); :9367 HTTPS is a slower fallback for some deployments
+const VENDOR_API_BASE = (process.env.VENDOR_API_BASE_URL || 'http://www.chinamdvr.com:9337').replace(
+  /\/$/,
+  ''
+);
+const PREVIEW_VIDEO_TIMEOUT_MS = Number(process.env.PREVIEW_VIDEO_TIMEOUT_MS || 8000);
+const PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS = Number(
+  process.env.PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS || 10000
+);
+const PREVIEW_VIDEO_URLS = [
+  process.env.PREVIEW_VIDEO_URL || `${VENDOR_API_BASE}/api/v1/media/previewVideo`,
+  process.env.PREVIEW_VIDEO_URL_FALLBACK || ''
+].filter((url, index, all) => url && all.indexOf(url) === index);
+
+const postVendorPreviewVideo = async (body, token) => {
+  let lastError = null;
+
+  for (let i = 0; i < PREVIEW_VIDEO_URLS.length; i += 1) {
+    const previewUrl = PREVIEW_VIDEO_URLS[i];
+    const isHttps = previewUrl.startsWith('https://');
+    const timeoutMs = i === 0 ? PREVIEW_VIDEO_TIMEOUT_MS : PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS;
+    try {
+      const response = await axios.post(previewUrl, body, {
+        headers: {
+          'X-Token': token,
+          'Content-Type': 'application/json'
+        },
+        timeout: timeoutMs,
+        validateStatus: () => true,
+        ...(isHttps ? { httpsAgent: webrtcHttpsInsecureAgent } : {})
+      });
+      return { response, previewUrl };
+    } catch (error) {
+      lastError = error;
+      console.warn(`previewVideo failed via ${previewUrl}:`, error.message);
+    }
+  }
+
+  throw lastError || new Error('No previewVideo upstream URL configured');
+};
 
 // Optional: vendor media HTTPS (e.g. :9359) may ship an expired/invalid cert.
 // When set to '1', Node will not verify upstream TLS for WebRTC SDP proxy only.
@@ -1254,6 +1290,29 @@ app.post('/api/media/webrtcSdp', async (req, res) => {
   }
 });
 
+app.post('/api/media/closePreviewVideo', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    const { deviceId, channels = [1], dataType = 1, streamType = 0 } = req.body || {};
+    if (!token || !deviceId) {
+      return res.status(200).json({ success: false, message: 'token and deviceId required' });
+    }
+    const closeUrl = `${VENDOR_API_BASE}/api/v1/media/closePreviewVideo`;
+    const response = await axios.post(
+      closeUrl,
+      { deviceId, channels, dataType, streamType },
+      {
+        headers: { 'X-Token': token, 'Content-Type': 'application/json' },
+        timeout: 5000,
+        validateStatus: () => true
+      }
+    );
+    return res.json({ success: true, data: response.data });
+  } catch (error) {
+    return res.status(200).json({ success: false, message: error.message });
+  }
+});
+
 // Video preview endpoint
 app.post('/api/media/previewVideo', async (req, res) => {
   try {
@@ -1278,54 +1337,58 @@ app.post('/api/media/previewVideo', async (req, res) => {
       });
     }
 
-    // Make request to external video preview API
-    // Important: don't throw on non-2xx so the frontend can retry other playFormat values.
-    console.log('Making request to video preview API:', PREVIEW_VIDEO_URL);
-    const response = await axios.post(
-      PREVIEW_VIDEO_URL,
+    console.log('Making request to video preview API, channels:', channels, 'playFormat:', playFormat);
+    const { response, previewUrl } = await postVendorPreviewVideo(
       { deviceId, channels, dataType, streamType, playFormat },
-      {
-        headers: {
-          'X-Token': token,
-          'Content-Type': 'application/json'
-        },
-        timeout: 10000,
-        validateStatus: () => true
-      }
+      token
     );
-    
-    console.log('Video preview API response:', response.data);
 
-    // Preserve upstream HTTP status + body for debugging.
+    console.log('Video preview API response via', previewUrl, ':', response.data);
+
     if (response.status < 200 || response.status >= 300) {
       return res.status(200).json({
         success: false,
         message: 'Upstream previewVideo failed',
         upstreamStatus: response.status,
+        upstreamUrl: previewUrl,
         data: response.data
+      });
+    }
+
+    const upstream = response.data;
+    if (upstream && typeof upstream.code === 'number' && upstream.code !== 200) {
+      return res.status(200).json({
+        success: false,
+        message: upstream.message || 'Upstream previewVideo failed',
+        upstreamCode: upstream.code,
+        upstreamUrl: previewUrl,
+        data: upstream
       });
     }
 
     return res.json({
       success: true,
-      data: response.data
+      data: upstream,
+      upstreamUrl: previewUrl
     });
-
   } catch (error) {
     const upstreamStatus = error.response?.status;
     const upstreamData = error.response?.data;
+    const isTimeout = error.code === 'ECONNABORTED' || /timeout/i.test(error.message || '');
     console.error('Video preview error:', {
       message: error.message,
       upstreamStatus,
       upstreamData
     });
 
-    // Return 200 with a structured error payload so the frontend can keep trying other formats.
     return res.status(200).json({
       success: false,
-      message: 'Failed to fetch video preview data',
+      message: isTimeout
+        ? `Video preview timed out after ${PREVIEW_VIDEO_TIMEOUT_MS}ms — try fewer channels or retry`
+        : 'Failed to fetch video preview data',
       upstreamStatus,
       error: error.message,
+      timedOut: isTimeout,
       data: upstreamData
     });
   }

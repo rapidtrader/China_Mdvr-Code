@@ -1,8 +1,12 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import DeviceCard from './DeviceCard';
 import { apiUrl } from '../api';
+import { useAuth } from '../contexts/AuthContext';
 
 const Dashboard = () => {
+  const navigate = useNavigate();
+  const { logout } = useAuth();
   const [devices, setDevices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -58,8 +62,8 @@ const Dashboard = () => {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('authToken');
-    window.location.reload();
+    logout();
+    navigate('/login', { replace: true });
   };
 
   const handleRefresh = () => {
@@ -87,7 +91,8 @@ const Dashboard = () => {
             <span className="block sm:inline">{error}</span>
           </div>
           <button
-            onClick={() => window.location.reload()}
+            type="button"
+            onClick={() => navigate('/login', { replace: true })}
             className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded"
           >
             Go to Login

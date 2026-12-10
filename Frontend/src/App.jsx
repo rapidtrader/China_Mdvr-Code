@@ -1,99 +1,45 @@
-import { useState } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import LoginForm from './components/LoginForm';
 import Dashboard from './components/Dashboard';
 import GpsData from './components/GpsData';
 import DeviceStatus from './components/DeviceStatus';
 import LiveVideo from './components/LiveVideo';
-import Sidebar from './components/Sidebar';
-import { AuthProvider, useAuth } from './contexts/AuthContext';
+import AppLayout from './components/AppLayout';
+import ProtectedRoute from './components/ProtectedRoute';
+import GuestRoute from './components/GuestRoute';
+import { AuthProvider } from './contexts/AuthContext';
 import './App.css';
-
-function AppContent() {
-  const { isAuthenticated, loading } = useAuth();
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [showLogin, setShowLogin] = useState(false);
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-white">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading...</p>
-        </div>
-      </div>
-    );
-  }
-
-  const handleTabChange = (tab) => {
-    if (!isAuthenticated) {
-      setShowLogin(true);
-      return;
-    }
-    setActiveTab(tab);
-    setShowLogin(false);
-  };
-
-  if (showLogin && !isAuthenticated) {
-    return <LoginForm onBack={() => setShowLogin(false)} />;
-  }
-
-  if (!isAuthenticated) {
-    return <LoginForm />;
-  }
-
-  const renderContent = () => {
-    switch (activeTab) {
-      case 'dashboard':
-        return <Dashboard />;
-      case 'gps':
-        return <GpsData />;
-      case 'status':
-        return <DeviceStatus />;
-      case 'video':
-        return <LiveVideo />;
-      default:
-        return <Dashboard />;
-    }
-  };
-
-  return (
-    <div className="flex h-screen bg-white relative">
-      <div className="lg:hidden fixed top-0 left-0 right-0 bg-white border-b border-gray-200 z-30">
-        <div className="flex items-center justify-between p-4">
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="p-2 rounded-md hover:bg-gray-100"
-          >
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
-          </button>
-          <h1 className="text-lg font-semibold text-black">MDVR System</h1>
-          <div className="w-10"></div>
-        </div>
-      </div>
-
-      <Sidebar
-        activeTab={activeTab}
-        onTabChange={handleTabChange}
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-      />
-
-      <div className="flex-1 overflow-auto bg-white lg:ml-0">
-        <div className="pt-16 lg:pt-0">
-          {renderContent()}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function App() {
   return (
     <AuthProvider>
-      <AppContent />
+      <Routes>
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route
+          path="/login"
+          element={
+            <GuestRoute>
+              <LoginForm />
+            </GuestRoute>
+          }
+        />
+
+        <Route
+          element={
+            <ProtectedRoute>
+              <AppLayout />
+            </ProtectedRoute>
+          }
+        >
+          <Route index element={<Navigate to="/dashboard" replace />} />
+          <Route path="dashboard" element={<Dashboard />} />
+          <Route path="gps" element={<GpsData />} />
+          <Route path="status" element={<DeviceStatus />} />
+          <Route path="video" element={<LiveVideo />} />
+        </Route>
+
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      </Routes>
     </AuthProvider>
   );
 }

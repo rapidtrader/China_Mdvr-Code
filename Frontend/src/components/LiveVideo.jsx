@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Hls from 'hls.js';
 import flvjs from 'flv.js';
 import { apiUrl } from '../api';
@@ -14,6 +14,26 @@ const getVideoListFromResponse = (videoResult) => {
   const firstList = possibleLists.find((list) => Array.isArray(list));
   return firstList || [];
 };
+
+const getPreviewFailureMessage = (videoResult) =>
+  videoResult?.message ||
+  videoResult?.error ||
+  videoResult?.data?.message ||
+  (videoResult?.timedOut ? 'Preview request timed out' : '');
+
+const isVendorPreviewSuccess = (videoResult) => {
+  if (!videoResult?.success) return false;
+  const vendorCode = videoResult?.data?.code;
+  if (typeof vendorCode === 'number' && vendorCode !== 200) return false;
+  return true;
+};
+
+const placeholderForChannel = (deviceId, channel, errDesc) => ({
+  deviceId,
+  channel,
+  errCode: -1,
+  errDesc: errDesc || 'Stream unavailable'
+});
 
 const isWebSocketPlaybackUrl = (url) =>
   typeof url === 'string' &&
@@ -52,6 +72,32 @@ const getPlayableCandidates = (video) => {
 };
 
 const getPlayableUrl = (video) => getPlayableCandidates(video)[0] || '';
+
+const isVideoPlayable = (video) =>
+  Boolean(getPlayableUrl(video)) && (video?.errCode === undefined || video?.errCode === 0);
+
+const sortOnlineChannelsFirst = (list) =>
+  [...list].sort((a, b) => {
+    const aOnline = isVideoPlayable(a) ? 0 : 1;
+    const bOnline = isVideoPlayable(b) ? 0 : 1;
+    if (aOnline !== bOnline) return aOnline - bOnline;
+    return (Number(a?.channel) || 0) - (Number(b?.channel) || 0);
+  });
+
+const hasDirectMediaUrl = (video) =>
+  getPlayableCandidates(video).some((u) => !u.toLowerCase().includes('/index/api/webrtc'));
+
+const isWebRtcPlaybackUrl = (url) =>
+  typeof url === 'string' && url.toLowerCase().includes('/index/api/webrtc');
+
+const normalizeChannelVideo = (video, deviceId, channel) => ({
+  ...video,
+  deviceId: video?.deviceId || deviceId,
+  channel: video?.channel ?? channel,
+  errCode: video?.errCode ?? (getPlayableUrl(video) ? 0 : -1),
+  errDesc: video?.errDesc || video?.errMsg || ''
+});
+
 const isWebRtcOnlyUrl = (url) => typeof url === 'string' && url.toLowerCase().includes('/index/api/webrtc');
 
 const startWebRtcPlayback = async ({ videoEl, webrtcUrl, onConnectionState }) => {
@@ -142,17 +188,19 @@ const startWebRtcPlayback = async ({ videoEl, webrtcUrl, onConnectionState }) =>
   };
 };
 
-const StreamPlayer = ({ video, uniqueKey }) => {
+const StreamPlayer = ({ video, uniqueKey, onRequestAlternateStream }) => {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const flvRef = useRef(null);
   const webrtcRef = useRef(null);
+  const alternateStreamRequestedRef = useRef(false);
   const playCandidates = useMemo(() => getPlayableCandidates(video), [video]);
   const [candidateIndex, setCandidateIndex] = useState(0);
   const playUrl = playCandidates[candidateIndex] || '';
 
   useEffect(() => {
     setCandidateIndex(0);
+    alternateStreamRequestedRef.current = false;
   }, [uniqueKey]);
 
   const tryNextCandidate = () => {
@@ -202,7 +250,20 @@ const StreamPlayer = ({ video, uniqueKey }) => {
           webrtcRef.current = ctrl;
         })
         .catch((e) => {
-          console.error('WebRTC playback error:', { url: playUrl, error: e?.message || e });
+          const errMsg = e?.message || String(e);
+          const streamNotFound = /stream not found/i.test(errMsg);
+          if (
+            streamNotFound &&
+            !alternateStreamRequestedRef.current &&
+            typeof onRequestAlternateStream === 'function'
+          ) {
+            alternateStreamRequestedRef.current = true;
+            onRequestAlternateStream(video);
+            return;
+          }
+          if (!streamNotFound) {
+            console.error('WebRTC playback error:', { url: playUrl, error: errMsg });
+          }
           tryNextCandidate();
         });
     } else if (isWsMp4Like || isFlvStream) {
@@ -271,7 +332,7 @@ const StreamPlayer = ({ video, uniqueKey }) => {
         webrtcRef.current = null;
       }
     };
-  }, [candidateIndex, playCandidates, playUrl, uniqueKey]);
+  }, [candidateIndex, playCandidates, playUrl, uniqueKey, video, onRequestAlternateStream]);
 
   return (
     <video
@@ -294,9 +355,11 @@ const LiveVideo = () => {
   const [warning, setWarning] = useState('');
   const [token, setToken] = useState('');
   const [selectedDevice, setSelectedDevice] = useState('');
-  const [selectedChannels, setSelectedChannels] = useState([6]);
+  const [selectedChannels, setSelectedChannels] = useState([1, 2, 3, 4, 5, 6, 7, 8]);
+  const [previewWarning, setPreviewWarning] = useState('');
   const [deviceIds, setDeviceIds] = useState([]);
   const [isChannelDropdownOpen, setIsChannelDropdownOpen] = useState(false);
+  const orderedVideoData = useMemo(() => sortOnlineChannelsFirst(videoData), [videoData]);
 
   useEffect(() => {
     // Get token from localStorage
@@ -374,18 +437,20 @@ const LiveVideo = () => {
 
       const deviceData = await deviceResponse.json();
       
-      if (!deviceData.success || !deviceData.data?.data?.list) {
+      const deviceList =
+        deviceData.data?.data?.list || deviceData.data?.list || [];
+
+      if (!deviceData.success || deviceList.length === 0) {
         setError('Failed to fetch device data');
         setLoading(false);
         return;
       }
 
-      const deviceIds = deviceData.data.data.list.map(device => device.deviceId);
+      const deviceIds = deviceList.map((device) => device.deviceId);
       setDeviceIds(deviceIds);
       
       if (deviceIds.length > 0) {
         setSelectedDevice(deviceIds[0]);
-        fetchVideoPreview(authToken, deviceIds[0], selectedChannels);
       }
     } catch (err) {
       setError('Network error. Please try again.');
@@ -395,54 +460,194 @@ const LiveVideo = () => {
     }
   };
 
+  const requestPreview = async (
+    authToken,
+    deviceId,
+    channelList,
+    playFormat,
+    streamType = 0
+  ) => {
+    const videoResponse = await fetch(apiUrl('/api/media/previewVideo'), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        deviceId,
+        channels: channelList,
+        dataType: 1,
+        streamType,
+        playFormat
+      })
+    });
+    return videoResponse.json();
+  };
+
+  const closePreviewOnVendor = async (authToken, deviceId, channelList) => {
+    try {
+      await fetch(apiUrl('/api/media/closePreviewVideo'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          deviceId,
+          channels: channelList,
+          dataType: 1,
+          streamType: 0
+        })
+      });
+    } catch {
+      // best-effort
+    }
+  };
+
+  const fetchBestPreviewForChannels = async (authToken, deviceId, channelList) => {
+    const results = await Promise.allSettled(
+      [2, 1].map((playFormat) => requestPreview(authToken, deviceId, channelList, playFormat, 0))
+    );
+
+    let lastError = '';
+    let webrtcOnlyVideos = [];
+
+    for (const result of results) {
+      if (result.status !== 'fulfilled') {
+        lastError = result.reason?.message || lastError;
+        continue;
+      }
+      const videoResult = result.value;
+      if (!isVendorPreviewSuccess(videoResult)) {
+        lastError = getPreviewFailureMessage(videoResult) || lastError;
+        continue;
+      }
+      const videoList = getVideoListFromResponse(videoResult);
+      if (videoList.length === 0) continue;
+      if (videoList.some((entry) => hasDirectMediaUrl(entry))) {
+        return { videos: videoList, lastError: '' };
+      }
+      if (webrtcOnlyVideos.length === 0) webrtcOnlyVideos = videoList;
+    }
+
+    return { videos: webrtcOnlyVideos, lastError };
+  };
+
+  const fetchOneChannel = async (authToken, deviceId, channel) => {
+    let lastError = '';
+    for (const streamType of [0, 1]) {
+      const videoResult = await requestPreview(authToken, deviceId, [channel], 2, streamType);
+      if (!isVendorPreviewSuccess(videoResult)) {
+        lastError = getPreviewFailureMessage(videoResult) || lastError;
+        continue;
+      }
+      const videoList = getVideoListFromResponse(videoResult);
+      if (videoList[0]) return { video: videoList[0], error: '' };
+    }
+    const fallback = await requestPreview(authToken, deviceId, [channel], 1, 0);
+    if (isVendorPreviewSuccess(fallback)) {
+      const videoList = getVideoListFromResponse(fallback);
+      if (videoList[0]) return { video: videoList[0], error: '' };
+    }
+    return {
+      video: null,
+      error: getPreviewFailureMessage(fallback) || lastError || 'fail to start preview: 652'
+    };
+  };
+
+  const refetchChannelForDirectPlayback = useCallback(
+    async (video) => {
+      const deviceId = video?.deviceId || selectedDevice;
+      const channel = video?.channel;
+      if (!token || !deviceId || channel == null) return;
+
+      const videoResult = await requestPreview(token, deviceId, [channel], 1);
+      if (!isVendorPreviewSuccess(videoResult)) return;
+      const videoList = getVideoListFromResponse(videoResult);
+      const match = videoList.find((entry) => entry?.channel === channel) || videoList[0];
+      if (match && hasDirectMediaUrl(match)) {
+        setVideoData((prev) =>
+          prev.map((row) =>
+            row.channel === channel ? normalizeChannelVideo(match, deviceId, channel) : row
+          )
+        );
+      }
+    },
+    [token, selectedDevice]
+  );
+
   const fetchVideoPreview = async (authToken, deviceId, channels = selectedChannels) => {
+    const sortedChannels = [...channels].sort((a, b) => a - b);
+    if (sortedChannels.length === 0) {
+      setVideoData([]);
+      setPreviewWarning('');
+      return;
+    }
+
     try {
       setLoading(true);
       setError('');
+      setPreviewWarning('');
+      setVideoData(sortedChannels.map((ch) => placeholderForChannel(deviceId, ch, 'Connecting…')));
 
-      // Try WebRTC first, then HLS (often https), then WS-MP4/WebSocket URL last (needs flv.js / not <video src>)
-      const playFormatCandidates = [2, 4, 1];
-      let selectedVideoResult = null;
-      let selectedVideoList = [];
+      await closePreviewOnVendor(authToken, deviceId, sortedChannels);
 
-      for (const playFormat of playFormatCandidates) {
-        const videoResponse = await fetch(apiUrl('/api/media/previewVideo'), {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${authToken}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            deviceId,
-            channels: channels,
-            dataType: 1,
-            // IMPORTANT: Vendor demo defaults to main stream (0). Sub-stream (1) can fail with WebRTC SDP "stream not found".
-            streamType: 0,
-            playFormat
-          })
+      const batch = await fetchBestPreviewForChannels(authToken, deviceId, sortedChannels);
+      let lastError = batch.lastError || '';
+      const mergedByChannel = new Map();
+
+      batch.videos.forEach((video) => {
+        const ch = video?.channel;
+        if (ch != null) {
+          mergedByChannel.set(ch, normalizeChannelVideo(video, deviceId, ch));
+        }
+      });
+
+      const missing = sortedChannels.filter((ch) => !mergedByChannel.has(ch));
+      if (missing.length > 0) {
+        const queue = [...missing];
+        const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
+          while (queue.length > 0) {
+            const ch = queue.shift();
+            const one = await fetchOneChannel(authToken, deviceId, ch);
+            if (one.error) lastError = one.error;
+            mergedByChannel.set(
+              ch,
+              one.video
+                ? normalizeChannelVideo(one.video, deviceId, ch)
+                : placeholderForChannel(deviceId, ch, one.error || lastError)
+            );
+            setVideoData(
+              sortedChannels.map(
+                (channel) =>
+                  mergedByChannel.get(channel) ||
+                  placeholderForChannel(deviceId, channel, 'Connecting…')
+              )
+            );
+          }
         });
-
-        const videoResult = await videoResponse.json();
-        if (!videoResult.success) {
-          continue;
-        }
-
-        const videoList = getVideoListFromResponse(videoResult);
-        if (videoList.length === 0) {
-          continue;
-        }
-
-        selectedVideoResult = videoResult;
-        selectedVideoList = videoList;
-        break;
+        await Promise.all(workers);
       }
 
-      if (selectedVideoResult) {
-        setVideoData(selectedVideoList);
-        console.log('Real video preview data fetched:', selectedVideoResult.data);
+      const displayList = sortedChannels.map(
+        (ch) =>
+          mergedByChannel.get(ch) ||
+          placeholderForChannel(deviceId, ch, lastError || 'Stream unavailable')
+      );
 
-      } else {
-        setError('Failed to fetch video preview');
+      setVideoData(displayList);
+
+      const playableCount = displayList.filter((v) => isVideoPlayable(v)).length;
+      if (playableCount === 0) {
+        setError(
+          /652/.test(lastError)
+            ? 'Vendor cannot start live video (652). Device is offline, ACC is off, or SIM/APN is not connected — this is not an app bug.'
+            : lastError || 'Failed to fetch video preview'
+        );
+      } else if (playableCount < sortedChannels.length) {
+        setPreviewWarning(
+          `${playableCount} of ${sortedChannels.length} channel(s) streaming. Others may be offline.`
+        );
       }
     } catch (err) {
       setError('Network error. Please try again.');
@@ -454,9 +659,6 @@ const LiveVideo = () => {
 
   const handleDeviceChange = (deviceId) => {
     setSelectedDevice(deviceId);
-    if (token) {
-      fetchVideoPreview(token, deviceId);
-    }
   };
 
   const handleChannelChange = (channel) => {
@@ -470,10 +672,18 @@ const LiveVideo = () => {
   };
 
   useEffect(() => {
-    if (token && selectedDevice && selectedChannels.length > 0) {
-      fetchVideoPreview(token, selectedDevice, selectedChannels);
+    if (!token || !selectedDevice) return undefined;
+    if (selectedChannels.length === 0) {
+      setVideoData([]);
+      return undefined;
     }
-  }, [selectedChannels]);
+
+    const timer = setTimeout(() => {
+      fetchVideoPreview(token, selectedDevice, selectedChannels);
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [token, selectedDevice, selectedChannels]);
 
   const handleRefresh = () => {
     if (token && selectedDevice) {
@@ -481,7 +691,9 @@ const LiveVideo = () => {
     }
   };
 
-  if (loading && videoData.length === 0) {
+  const showBlockingLoader = loading && videoData.length === 0 && !error;
+
+  if (showBlockingLoader) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="text-center">
@@ -492,14 +704,15 @@ const LiveVideo = () => {
     );
   }
 
-  if (error) {
+  if (error && videoData.length === 0) {
     return (
       <div className="flex items-center justify-center h-64">
-        <div className="text-center">
+        <div className="text-center max-w-lg px-4">
           <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded relative mb-4" role="alert">
             <span className="block sm:inline">{error}</span>
           </div>
           <button
+            type="button"
             onClick={handleRefresh}
             className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded"
           >
@@ -532,6 +745,22 @@ const LiveVideo = () => {
         <div className="mb-4 rounded-md border border-yellow-300 bg-yellow-50 px-4 py-3 text-sm text-yellow-800">
           {warning}
         </div>
+      )}
+
+      {error && videoData.length > 0 && (
+        <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {error}
+        </div>
+      )}
+
+      {previewWarning && (
+        <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {previewWarning}
+        </div>
+      )}
+
+      {loading && videoData.length > 0 && (
+        <div className="mb-4 text-sm text-indigo-700">Updating streams for selected channels…</div>
       )}
 
       {/* Controls */}
@@ -604,15 +833,19 @@ const LiveVideo = () => {
         </div>
       </div>
 
-      {/* Video Grid */}
+      {/* Video Grid — one tile per selected channel */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-        {videoData.map((video, index) => (
+        {(orderedVideoData.length > 0
+          ? orderedVideoData
+          : selectedChannels.map((ch) => placeholderForChannel(selectedDevice, ch, 'Loading…'))
+        ).map((video) => (
           <div key={`${video.deviceId}_${video.channel}`} className="bg-white rounded-lg shadow-lg overflow-hidden">
             <div className="bg-gray-900 aspect-video relative">
-              {video.errCode === 0 && getPlayableUrl(video) ? (
+              {isVideoPlayable(video) ? (
                 <StreamPlayer
                   video={video}
-                  uniqueKey={`${video.deviceId}_${video.channel}_${selectedChannels.join('_')}`}
+                  uniqueKey={`${video.deviceId}_${video.channel}_${getPlayableUrl(video)}`}
+                  onRequestAlternateStream={refetchChannelForDirectPlayback}
                 />
               ) : (
                 <div className="flex items-center justify-center h-full">
@@ -630,9 +863,9 @@ const LiveVideo = () => {
               <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center mb-2 space-y-2 sm:space-y-0">
                 <h3 className="text-base sm:text-lg font-semibold text-gray-900">Channel {video.channel}</h3>
                 <div className={`px-2 py-1 rounded-full text-xs font-medium ${
-                  video.errCode === 0 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                  isVideoPlayable(video) ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
                 }`}>
-                  {video.errCode === 0 ? 'Online' : 'Offline'}
+                  {isVideoPlayable(video) ? 'Online' : 'Offline'}
                 </div>
               </div>
               <div className="space-y-1 text-sm text-gray-600">
@@ -658,7 +891,7 @@ const LiveVideo = () => {
         ))}
       </div>
 
-      {videoData.length === 0 && !loading && (
+      {videoData.length === 0 && selectedChannels.length === 0 && !loading && (
         <div className="text-center py-12">
           <svg className="w-24 h-24 mx-auto text-gray-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
