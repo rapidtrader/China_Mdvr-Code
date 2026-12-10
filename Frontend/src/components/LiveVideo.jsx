@@ -36,11 +36,34 @@ const placeholderForChannel = (deviceId, channel, errDesc) => ({
   errDesc: errDesc || 'Stream unavailable'
 });
 
+const isPageHttps = () =>
+  typeof window !== 'undefined' && window.location?.protocol === 'https:';
+
+const isWebRtcPlaybackUrl = (url) =>
+  typeof url === 'string' && url.toLowerCase().includes('/index/api/webrtc');
+
 const isWebSocketPlaybackUrl = (url) =>
   typeof url === 'string' &&
   (url.startsWith('ws://') ||
     url.startsWith('wss://') ||
     /\.live\.(mp4|flv)(\?|$)/i.test(url));
+
+/** HTTPS pages cannot fetch vendor http://:9330 — play via same-origin proxy. WebRTC stays as-is (SDP proxy). */
+const rewriteForBrowser = (url) => {
+  if (!url || isWebRtcPlaybackUrl(url)) return url;
+  let next = url;
+  if (next.startsWith('ws://')) {
+    next = `http://${next.slice('ws://'.length)}`;
+  }
+  if (isPageHttps() && next.startsWith('http://')) {
+    const token =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('authToken') || '' : '';
+    const params = new URLSearchParams({ url: next });
+    if (token) params.set('token', token);
+    return apiUrl(`/api/media/play?${params.toString()}`);
+  }
+  return next;
+};
 
 const getPlayableCandidates = (video) => {
   const directCandidates = [
@@ -55,20 +78,15 @@ const getPlayableCandidates = (video) => {
     video?.videoUrl
   ].filter((value) => typeof value === 'string' && value.trim().length > 0);
 
-  // Don't guess arbitrary HLS/FLV URLs from WebRTC SDP endpoints (often 404 and noisy logs).
-  // Vendor demo resolves browser playback using specific playFormat responses.
-  // For HTTP <video src>, map ws:// → http://. Keep wss:// as-is (handled by flv.js WebSocket path).
-  const normalized = directCandidates.map((url) => {
-    if (url.startsWith('ws://')) {
-      return `http://${url.slice('ws://'.length)}`;
-    }
-    return url;
-  });
+  const normalized = directCandidates.map(rewriteForBrowser);
 
-  // Prefer stable order: explicit HLS/FLV URLs first when present.
-  const webrtcUrls = normalized.filter((u) => u.toLowerCase().includes('/index/api/webrtc'));
-  const mediaUrls = normalized.filter((u) => !u.toLowerCase().includes('/index/api/webrtc'));
+  const webrtcUrls = normalized.filter((u) => isWebRtcPlaybackUrl(u));
+  const mediaUrls = normalized.filter((u) => !isWebRtcPlaybackUrl(u));
 
+  // HTTPS: WebRTC first (already proxied). HTTP pages can use vendor http media directly.
+  if (isPageHttps()) {
+    return [...webrtcUrls, ...mediaUrls];
+  }
   return [...mediaUrls, ...webrtcUrls];
 };
 
@@ -86,10 +104,7 @@ const sortOnlineChannelsFirst = (list) =>
   });
 
 const hasDirectMediaUrl = (video) =>
-  getPlayableCandidates(video).some((u) => !u.toLowerCase().includes('/index/api/webrtc'));
-
-const isWebRtcPlaybackUrl = (url) =>
-  typeof url === 'string' && url.toLowerCase().includes('/index/api/webrtc');
+  getPlayableCandidates(video).some((u) => !isWebRtcPlaybackUrl(u));
 
 const normalizeChannelVideo = (video, deviceId, channel) => ({
   ...video,
@@ -98,8 +113,6 @@ const normalizeChannelVideo = (video, deviceId, channel) => ({
   errCode: video?.errCode ?? (getPlayableUrl(video) ? 0 : -1),
   errDesc: video?.errDesc || video?.errMsg || ''
 });
-
-const isWebRtcOnlyUrl = (url) => typeof url === 'string' && url.toLowerCase().includes('/index/api/webrtc');
 
 const startWebRtcPlayback = async ({ videoEl, webrtcUrl, onConnectionState }) => {
   if (!videoEl) throw new Error('Missing video element');

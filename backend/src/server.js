@@ -146,6 +146,26 @@ const assertAllowedWebRtcSdpUrl = (rawUrl) => {
   return { ok: true, parsed };
 };
 
+const assertAllowedMediaPlayUrl = (rawUrl) => {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch (_e) {
+    return { ok: false, message: 'Invalid url' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host.endsWith('chinamdvr.com')) {
+    return { ok: false, message: 'url host not allowed' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, message: 'url protocol not allowed' };
+  }
+  if (parsed.pathname.toLowerCase().includes('/index/api/webrtc')) {
+    return { ok: false, message: 'use webrtcSdp for WebRTC URLs' };
+  }
+  return { ok: true, parsed };
+};
+
 // Middleware
 const corsOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://127.0.0.1:5174', 'http://localhost:4001', 'http://localhost:3001', 'http://localhost:3000', 'http://127.0.0.1:3000', 'https://ops.dynacleanindustries.com', 'http://ops.dynacleanindustries.com'];
 app.use(cors({
@@ -1394,6 +1414,65 @@ app.post('/api/media/webrtcSdp', async (req, res) => {
       errorCode: error.code
     });
   }
+});
+
+// HTTPS page cannot fetch vendor http://:9330 streams (mixed content). Pipe them same-origin.
+app.get('/api/media/play', (req, res) => {
+  const token =
+    req.headers.authorization?.replace('Bearer ', '') ||
+    (typeof req.query.token === 'string' ? req.query.token : '');
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+
+  if (!token) {
+    return res.status(401).json({ success: false, message: 'Token is required' });
+  }
+  if (!rawUrl) {
+    return res.status(400).json({ success: false, message: 'url is required' });
+  }
+
+  const allow = assertAllowedMediaPlayUrl(rawUrl);
+  if (!allow.ok) {
+    return res.status(400).json({ success: false, message: allow.message });
+  }
+
+  const lib = allow.parsed.protocol === 'https:' ? https : http;
+  const upstreamReq = lib.request(
+    rawUrl,
+    {
+      method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+      headers: {
+        'X-Token': token,
+        Connection: 'keep-alive',
+        ...(req.headers.range ? { Range: req.headers.range } : {})
+      },
+      timeout: 30000,
+      ...(allow.parsed.protocol === 'https:' ? { agent: webrtcHttpsInsecureAgent } : {})
+    },
+    (up) => {
+      const headers = {
+        'Content-Type': up.headers['content-type'] || 'application/octet-stream',
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': req.headers.origin || '*'
+      };
+      if (up.headers['content-length']) headers['Content-Length'] = up.headers['content-length'];
+      if (up.headers['transfer-encoding']) headers['Transfer-Encoding'] = up.headers['transfer-encoding'];
+      res.writeHead(up.statusCode || 502, headers);
+      up.pipe(res);
+    }
+  );
+
+  upstreamReq.on('timeout', () => {
+    upstreamReq.destroy();
+    if (!res.headersSent) res.status(504).end('upstream timeout');
+  });
+  upstreamReq.on('error', (err) => {
+    console.warn('media play proxy error:', err.message);
+    if (!res.headersSent) {
+      res.status(502).json({ success: false, message: err.message });
+    }
+  });
+  req.on('close', () => upstreamReq.destroy());
+  upstreamReq.end();
 });
 
 app.post('/api/media/closePreviewVideo', async (req, res) => {
