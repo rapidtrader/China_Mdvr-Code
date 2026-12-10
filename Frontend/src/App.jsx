@@ -35,8 +35,8 @@ function App() {
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="gps" element={<GpsData />} />
           <Route path="status" element={<DeviceStatus />} />
-          <Route path="video" element={<LiveVideo />} />
-          <Route path="live" element={<Navigate to="/video" replace />} />
+          <Route path="live-video" element={<LiveVideo />} />
+          <Route path="live" element={<Navigate to="/live-video" replace />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

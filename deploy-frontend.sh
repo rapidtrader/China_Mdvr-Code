@@ -9,18 +9,8 @@ cd "$APP"
 echo "==> building frontend"
 npm run build
 
-# Common nginx roots — copies to whichever exists
-for ROOT in \
-  /var/www/ops/China_Mdvr-Code/Frontend/dist \
-  /var/www/ops/html \
-  /var/www/html \
-  /var/www/ops/dist
-do
-  if [ -d "$ROOT" ] && [ "$ROOT" != "$APP/dist" ]; then
-    echo "==> copying dist -> $ROOT"
-    cp -a "$APP/dist/." "$ROOT/"
-  fi
-done
+# nginx ops root IS this dist folder — build already writes here
+echo "==> nginx root is $APP/dist (no extra copy needed)"
 
 echo "==> index.html script tags:"
 grep -o 'assets/index-[^"]*\.js' "$APP/dist/index.html" || true
