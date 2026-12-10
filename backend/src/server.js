@@ -22,9 +22,9 @@ const VENDOR_API_BASE = (process.env.VENDOR_API_BASE_URL || 'http://www.chinamdv
   /\/$/,
   ''
 );
-const PREVIEW_VIDEO_TIMEOUT_MS = Number(process.env.PREVIEW_VIDEO_TIMEOUT_MS || 20000);
+const PREVIEW_VIDEO_TIMEOUT_MS = Number(process.env.PREVIEW_VIDEO_TIMEOUT_MS || 35000);
 const PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS = Number(
-  process.env.PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS || 20000
+  process.env.PREVIEW_VIDEO_FALLBACK_TIMEOUT_MS || 35000
 );
 const PREVIEW_VIDEO_URLS = [
   process.env.PREVIEW_VIDEO_URL || `${VENDOR_API_BASE}/api/v1/media/previewVideo`,
