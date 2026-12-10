@@ -35,9 +35,8 @@ function App() {
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="gps" element={<GpsData />} />
           <Route path="status" element={<DeviceStatus />} />
-          <Route path="live" element={<LiveVideo />} />
-          {/* /video/ is TLPlayBackServer on production nginx — do not use that path */}
-          <Route path="video" element={<Navigate to="/live" replace />} />
+          <Route path="video" element={<LiveVideo />} />
+          <Route path="live" element={<Navigate to="/video" replace />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

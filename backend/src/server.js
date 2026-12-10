@@ -1,3 +1,6 @@
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '../.env') });
+
 const express = require('express');
 const http = require('http');
 const cors = require('cors');
@@ -11,8 +14,6 @@ const { saveDeviceData, saveGpsData, saveDeviceStatusData, getGpsData, getAllGps
 const { Server: SocketIOServer } = require('socket.io');
 const SuctionSession = require('./models/SuctionSession');
 const RuntimeData = require('./models/RuntimeData');
-require('dotenv').config();
-
 const app = express();
 const httpServer = http.createServer(app);
 const PORT = process.env.PORT || 3001;
@@ -390,6 +391,8 @@ setInterval(() => {
 }, Number(process.env.MDVR_SOCKET_POLL_MS || 5000));
 
 io.on('connection', (socket) => {
+  console.log('Socket connected', socket.id, socket.conn?.transport?.name || '');
+
   socket.onAny((event, payload) => {
     if (typeof event !== 'string' || !event.startsWith('machine:')) return;
     handleMachineEvent(event, payload).catch(() => {});
@@ -405,6 +408,7 @@ io.on('connection', (socket) => {
       return;
     }
     mdvrSubscribers.set(socket.id, { token, deviceIds });
+    console.log('mdvr:subscribe', socket.id, deviceIds.join(','));
     emitMdvrLiveToSocket(socket, { token, deviceIds }).catch((err) => {
       console.error('MDVR subscribe push failed:', err.message);
     });
@@ -1583,6 +1587,7 @@ app.post('/api/media/previewVideo', async (req, res) => {
 initializeServer().then(() => {
   httpServer.listen(PORT, () => {
     console.log(`Backend server running on port ${PORT}`);
+    console.log(`previewVideo timeout ${PREVIEW_VIDEO_TIMEOUT_MS}ms`);
     console.log(
       'GPS history from DB: GET|POST /api/gps/history/db or /api/gps/mongo-history'
     );

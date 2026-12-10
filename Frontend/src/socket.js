@@ -7,7 +7,10 @@ export const getMdvrSocket = () => {
   if (socket) return socket;
 
   socket = io(getSocketUrl(), {
-    transports: ['websocket', 'polling'],
+    path: '/socket.io',
+    // Polling first, then upgrade — production nginx often blocks WS-only handshake
+    transports: ['polling', 'websocket'],
+    upgrade: true,
     withCredentials: true,
     autoConnect: true,
     reconnection: true,
