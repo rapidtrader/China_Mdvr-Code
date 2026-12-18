@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { MapContainer, TileLayer, Polyline, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -12,24 +12,6 @@ L.Icon.Default.mergeOptions({
   iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
   shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
 });
-
-// Direction arrow icon
-const createDirectionIcon = (direction) => {
-  return L.divIcon({
-    className: 'direction-arrow',
-    html: `<div style="
-      transform: rotate(${direction}deg);
-      width: 20px;
-      height: 20px;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
-      border: 2px solid white;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
-    "></div>`,
-    iconSize: [20, 20],
-    iconAnchor: [10, 10],
-  });
-};
 
 // Start marker icon (green)
 const startIcon = L.divIcon({
@@ -87,33 +69,197 @@ const MapBounds = ({ positions }) => {
   return null;
 };
 
+const toCoord = (gps) => {
+  const lat = Number(gps?.latitude);
+  const lng = Number(gps?.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return { lat, lng };
+};
+
+/** Drop repeated rows (same time + coordinates) for table and trail. */
+const dedupeTrailRecords = (records) => {
+  const seen = new Set();
+  const unique = [];
+
+  for (const record of records) {
+    const gps = record.gps || {};
+    const coords = toCoord(gps);
+    const time = gps.time != null ? String(gps.time) : '';
+    const key = coords
+      ? `${record.deviceId ?? ''}|${time}|${coords.lat.toFixed(6)}|${coords.lng.toFixed(6)}`
+      : `id:${record._id ?? unique.length}`;
+
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(record);
+  }
+
+  return unique;
+};
+
+/** Slight offset when many rows share the same coordinates so each marker stays visible */
+const displayLatLngForRecord = (records) => {
+  const stackIndex = new Map();
+
+  return (lat, lng) => {
+    const key = `${lat.toFixed(5)}|${lng.toFixed(5)}`;
+    const n = stackIndex.get(key) || 0;
+    stackIndex.set(key, n + 1);
+    if (n === 0) return [lat, lng];
+
+    const angle = (n * 137.508) * (Math.PI / 180);
+    const meters = 4 + n * 1.2;
+    const dLat = (meters / 111320) * Math.cos(angle);
+    const dLng =
+      (meters / (111320 * Math.cos((lat * Math.PI) / 180))) * Math.sin(angle);
+    return [lat + dLat, lng + dLng];
+  };
+};
+
+/** One GeoJSON layer = exactly one map marker per table row */
+const GpsTrailPointsLayer = ({ records, radius, allPointsMode, onRendered }) => {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!records?.length) {
+      onRendered?.(0);
+      return undefined;
+    }
+
+    const toDisplay = displayLatLngForRecord(records);
+    let placed = 0;
+
+    const featureCollection = {
+      type: 'FeatureCollection',
+      features: records.map((record, idx) => {
+        const coords = toCoord(record.gps);
+        if (!coords) return null;
+        const { lat, lng } = coords;
+        const [dLat, dLng] = toDisplay(lat, lng);
+        placed += 1;
+        return {
+          type: 'Feature',
+          properties: {
+            row: idx + 1,
+            lat,
+            lng,
+            gps: record.gps || {},
+          },
+          geometry: {
+            type: 'Point',
+            coordinates: [dLng, dLat],
+          },
+        };
+      }).filter(Boolean),
+    };
+
+    const layer = L.geoJSON(featureCollection, {
+      pointToLayer: (_feature, latlng) =>
+        L.circleMarker(latlng, {
+          radius,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#2563eb',
+          fillOpacity: 1,
+        }),
+      onEachFeature: (feature, circleLayer) => {
+        const { row, lat, lng, gps } = feature.properties;
+        const timeStr = gps.time
+          ? new Date(gps.time * 1000).toLocaleString()
+          : '—';
+
+        circleLayer.bindPopup(
+          `<div style="font-size:13px;line-height:1.45">
+            <strong>Point #${row}</strong> (table row ${row})<br/>
+            <strong>Latitude:</strong> ${Number(lat).toFixed(6)}<br/>
+            <strong>Longitude:</strong> ${Number(lng).toFixed(6)}<br/>
+            Time: ${timeStr}<br/>
+            Speed: ${gps.speed ?? 0} km/h<br/>
+            Direction: ${gps.direction ?? 0}&deg;
+          </div>`
+        );
+
+        if (allPointsMode) {
+          const fewPoints = records.length <= 120;
+          circleLayer.bindTooltip(
+            `<span style="display:block">Lat: ${Number(lat).toFixed(6)}</span><span>Lng: ${Number(lng).toFixed(6)}</span>`,
+            {
+              permanent: fewPoints,
+              sticky: !fewPoints,
+              direction: 'top',
+              offset: [0, -6],
+              className: 'gps-trail-latlng-tooltip',
+              opacity: 0.95,
+            }
+          );
+        }
+      },
+    });
+
+    layer.addTo(map);
+    onRendered?.(placed);
+
+    return () => {
+      map.removeLayer(layer);
+      onRendered?.(0);
+    };
+  }, [map, records, radius, allPointsMode, onRendered]);
+
+  return null;
+};
+
+const TIME_RANGE_MS = {
+  '1h': 60 * 60 * 1000,
+  '6h': 6 * 60 * 60 * 1000,
+  '24h': 24 * 60 * 60 * 1000,
+  '7d': 7 * 24 * 60 * 60 * 1000,
+};
+
+const LAST_DEVICE_KEY = 'mdvr:lastDeviceId';
+
 const GpsTrackingTrail = ({
   deviceId: deviceIdProp,
   token,
   onBack,
   showBackButton = true,
   autoSelectDevice = false,
+  defaultTimeRange = 'all',
+  showMapPointsToggle = false,
 }) => {
   const [trailData, setTrailData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [selectedTimeRange, setSelectedTimeRange] = useState('all'); // 'all', '1h', '6h', '24h', '7d'
+  const [selectedTimeRange, setSelectedTimeRange] = useState(defaultTimeRange);
   const [endPointAddress, setEndPointAddress] = useState('');
   const [deviceIds, setDeviceIds] = useState([]);
-  const [activeDeviceId, setActiveDeviceId] = useState(deviceIdProp || '');
+  const [showAllMapPoints, setShowAllMapPoints] = useState(false);
+  const [mapMarkersCount, setMapMarkersCount] = useState(0);
+  const handleMapMarkersRendered = useCallback((count) => {
+    setMapMarkersCount(count);
+  }, []);
+  const [activeDeviceId, setActiveDeviceId] = useState(() => {
+    if (deviceIdProp) return deviceIdProp;
+    if (autoSelectDevice && typeof localStorage !== 'undefined') {
+      return localStorage.getItem(LAST_DEVICE_KEY) || '';
+    }
+    return '';
+  });
 
   useEffect(() => {
-    setActiveDeviceId(deviceIdProp || '');
+    if (deviceIdProp) setActiveDeviceId(deviceIdProp);
   }, [deviceIdProp]);
 
   useEffect(() => {
     if (!autoSelectDevice || deviceIdProp || !token) return;
 
     let cancelled = false;
+    const hasCachedDevice = Boolean(activeDeviceId);
 
     const loadDevices = async () => {
       try {
-        setLoading(true);
+        if (!hasCachedDevice) {
+          setLoading(true);
+        }
         setError('');
         const response = await fetch(apiUrl('/api/devices'), {
           method: 'GET',
@@ -135,10 +281,17 @@ const GpsTrackingTrail = ({
 
         const ids = list.map((d) => d.deviceId);
         setDeviceIds(ids);
-        setActiveDeviceId(ids[0]);
+        const pick =
+          activeDeviceId && ids.includes(activeDeviceId) ? activeDeviceId : ids[0];
+        setActiveDeviceId(pick);
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(LAST_DEVICE_KEY, pick);
+        }
       } catch (err) {
         if (!cancelled) {
-          setError('Network error. Please try again.');
+          if (!activeDeviceId) {
+            setError('Network error. Please try again.');
+          }
           console.error('Trail device fetch error:', err);
           setLoading(false);
         }
@@ -153,6 +306,12 @@ const GpsTrackingTrail = ({
   }, [autoSelectDevice, deviceIdProp, token]);
 
   useEffect(() => {
+    if (activeDeviceId && typeof localStorage !== 'undefined') {
+      localStorage.setItem(LAST_DEVICE_KEY, activeDeviceId);
+    }
+  }, [activeDeviceId]);
+
+  useEffect(() => {
     if (!token || !activeDeviceId) return;
     fetchTrailData();
   }, [activeDeviceId, token, selectedTimeRange]);
@@ -161,64 +320,34 @@ const GpsTrackingTrail = ({
     try {
       setLoading(true);
       setError('');
+      setEndPointAddress('');
 
-      const historyResponse = await fetch(apiUrl('/api/gps/mongo-history'), {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
+      const params = new URLSearchParams({ deviceId: activeDeviceId });
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (selectedTimeRange !== 'all' && TIME_RANGE_MS[selectedTimeRange]) {
+        const fromSec = Math.floor(
+          (Date.now() - TIME_RANGE_MS[selectedTimeRange]) / 1000
+        );
+        params.set('from', String(fromSec));
+        params.set('to', String(nowSec));
+      }
+
+      const historyResponse = await fetch(
+        apiUrl(`/api/gps/mongo-history?${params.toString()}`),
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
         }
-      });
+      );
 
       const historyResult = await historyResponse.json();
 
       if (historyResult.success) {
-        const allHistory = historyResult.data?.data?.list || [];
-        
-        // Filter by device ID
-        const deviceHistory = allHistory.filter(record => record.deviceId === activeDeviceId);
-        
-        // Filter by time range
-        const now = Date.now();
-        let filteredData = deviceHistory;
-        
-        if (selectedTimeRange !== 'all') {
-          const timeRanges = {
-            '1h': 60 * 60 * 1000,
-            '6h': 6 * 60 * 60 * 1000,
-            '24h': 24 * 60 * 60 * 1000,
-            '7d': 7 * 24 * 60 * 60 * 1000,
-          };
-          
-          const cutoffTime = now - timeRanges[selectedTimeRange];
-          filteredData = deviceHistory.filter(record => {
-            const recordTime = record.gps?.time ? record.gps.time * 1000 : 0;
-            return recordTime >= cutoffTime;
-          });
-        }
-        
-        // Sort by time (oldest first for trail)
-        const sortedData = filteredData.sort((a, b) => {
-          const timeA = a.gps?.time || 0;
-          const timeB = b.gps?.time || 0;
-          return timeA - timeB;
-        });
-        
+        const sortedData = historyResult.data?.data?.list || [];
         setTrailData(sortedData);
-        
-        // Fetch address for the end point (last position)
-        if (sortedData.length > 0) {
-          const lastPoint = sortedData[sortedData.length - 1];
-          if (lastPoint.gps?.latitude && lastPoint.gps?.longitude) {
-            try {
-              const address = await reverseGeocode(lastPoint.gps.latitude, lastPoint.gps.longitude);
-              setEndPointAddress(address);
-            } catch (error) {
-              console.error('Failed to fetch end point address:', error);
-              setEndPointAddress('Address not available');
-            }
-          }
-        }
       } else {
         setError(historyResult.message || 'Failed to fetch trail data');
       }
@@ -229,6 +358,32 @@ const GpsTrackingTrail = ({
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (trailData.length === 0) {
+      setEndPointAddress('');
+      return;
+    }
+    const lastPoint = trailData[trailData.length - 1];
+    const lat = lastPoint.gps?.latitude;
+    const lon = lastPoint.gps?.longitude;
+    if (lat == null || lon == null) return;
+
+    let cancelled = false;
+    setEndPointAddress('Loading address…');
+
+    reverseGeocode(lat, lon)
+      .then((address) => {
+        if (!cancelled) setEndPointAddress(address);
+      })
+      .catch(() => {
+        if (!cancelled) setEndPointAddress('Address not available');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [trailData]);
 
   const formatTime = (timestamp) => {
     return new Date(timestamp * 1000).toLocaleString();
@@ -247,23 +402,43 @@ const GpsTrackingTrail = ({
     return R * c;
   };
 
-  // Extract positions for the polyline
-  const positions = useMemo(() => {
-    return trailData
-      .filter(record => record.gps?.latitude && record.gps?.longitude)
-      .map(record => [record.gps.latitude, record.gps.longitude]);
-  }, [trailData]);
+  const dedupedTrailData = useMemo(() => dedupeTrailRecords(trailData), [trailData]);
+
+  const validRecords = useMemo(
+    () => dedupedTrailData.filter((record) => toCoord(record.gps) != null),
+    [dedupedTrailData]
+  );
+
+  const positions = useMemo(
+    () =>
+      validRecords.map((record) => {
+        const { lat, lng } = toCoord(record.gps);
+        return [lat, lng];
+      }),
+    [validRecords]
+  );
+
+  const mapPointRecords = validRecords;
+
+  const recordsLayerKey = useMemo(() => {
+    if (validRecords.length === 0) return '0';
+    const first = validRecords[0]?.gps?.time ?? '';
+    const last = validRecords[validRecords.length - 1]?.gps?.time ?? '';
+    return `${validRecords.length}-${first}-${last}`;
+  }, [validRecords]);
+
+  /** Checkbox: Lat/Lng labels on dots (points always match table) */
+  const showLatLngLabels = Boolean(showMapPointsToggle && showAllMapPoints);
 
   // Get statistics
   const stats = useMemo(() => {
     if (trailData.length === 0) return null;
     
-    const validPoints = trailData.filter(r => r.gps?.latitude && r.gps?.longitude);
-    if (validPoints.length === 0) return null;
-    
-    const totalDistance = validPoints.reduce((acc, curr, idx) => {
+    if (validRecords.length === 0) return null;
+
+    const totalDistance = validRecords.reduce((acc, curr, idx) => {
       if (idx === 0) return 0;
-      const prev = validPoints[idx - 1];
+      const prev = validRecords[idx - 1];
       const dist = calculateDistance(
         prev.gps.latitude, prev.gps.longitude,
         curr.gps.latitude, curr.gps.longitude
@@ -271,18 +446,21 @@ const GpsTrackingTrail = ({
       return acc + dist;
     }, 0);
     
-    const avgSpeed = validPoints.reduce((acc, curr) => acc + (curr.gps?.speed || 0), 0) / validPoints.length;
-    const maxSpeed = Math.max(...validPoints.map(r => r.gps?.speed || 0));
-    
+    const avgSpeed =
+      validRecords.reduce((acc, curr) => acc + (curr.gps?.speed || 0), 0) / validRecords.length;
+    const maxSpeed = Math.max(...validRecords.map((r) => r.gps?.speed || 0));
+
     return {
-      totalPoints: validPoints.length,
+      totalPoints: validRecords.length,
       totalDistance: totalDistance.toFixed(2),
       avgSpeed: avgSpeed.toFixed(1),
       maxSpeed: maxSpeed.toFixed(1),
-      startTime: validPoints[0].gps?.time ? formatTime(validPoints[0].gps.time) : 'N/A',
-      endTime: validPoints[validPoints.length - 1].gps?.time ? formatTime(validPoints[validPoints.length - 1].gps.time) : 'N/A',
+      startTime: validRecords[0].gps?.time ? formatTime(validRecords[0].gps.time) : 'N/A',
+      endTime: validRecords[validRecords.length - 1].gps?.time
+        ? formatTime(validRecords[validRecords.length - 1].gps.time)
+        : 'N/A',
     };
-  }, [trailData]);
+  }, [validRecords]);
 
   if (loading) {
     return (
@@ -342,7 +520,13 @@ const GpsTrackingTrail = ({
               GPS Tracking Trail
             </h1>
             <p className="text-gray-600 mt-2 text-sm sm:text-base lg:text-lg">
-              Device: {activeDeviceId} • {trailData.length} data points
+              Device: {activeDeviceId} • {validRecords.length} data points
+              {dedupedTrailData.length < trailData.length && (
+                <span className="text-gray-400">
+                  {' '}
+                  ({trailData.length - dedupedTrailData.length} duplicates hidden)
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -409,30 +593,61 @@ const GpsTrackingTrail = ({
       {/* Map */}
       {positions.length > 0 ? (
         <div className="bg-white rounded-xl shadow-lg overflow-hidden border border-gray-200 mb-6">
-          <div className="h-[500px] sm:h-[600px]">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-gray-200 bg-indigo-50">
+            <span className="text-sm font-semibold text-indigo-900">
+              Map: {mapMarkersCount} / {validRecords.length} unique points
+            </span>
+            <span className="text-xs text-indigo-700">
+              {mapMarkersCount === validRecords.length
+                ? 'Matches table row count'
+                : 'Loading markers…'}
+            </span>
+          </div>
+          {showMapPointsToggle && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-gray-200 bg-gray-50">
+              <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showAllMapPoints}
+                  onChange={(e) => setShowAllMapPoints(e.target.checked)}
+                  className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span className="text-sm font-medium text-gray-800">
+                  Show latitude / longitude label on each point
+                </span>
+              </label>
+              <span className="text-xs text-gray-500">
+                Map & table: {validRecords.length} points (1 dot = 1 row)
+                {showAllMapPoints ? ' • labels visible' : ' • check box to show Lat/Lng on map'}
+              </span>
+            </div>
+          )}
+          <div className="relative h-[500px] sm:h-[600px]">
             <MapContainer
+              key={`trail-${activeDeviceId}-${recordsLayerKey}`}
               center={positions[0]}
               zoom={13}
+              preferCanvas
               style={{ height: '100%', width: '100%' }}
             >
               <TileLayer
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
-              
+
               <MapBounds positions={positions} />
-              
-              {/* Draw the trail path */}
+
               <Polyline
                 positions={positions}
-                color="#667eea"
-                weight={4}
-                opacity={0.8}
-                lineCap="round"
-                lineJoin="round"
+                pathOptions={{
+                  color: '#667eea',
+                  weight: 4,
+                  opacity: 0.75,
+                  lineCap: 'round',
+                  lineJoin: 'round',
+                }}
               />
-              
-              {/* Start marker */}
+
               {positions.length > 0 && (
                 <Marker position={positions[0]} icon={startIcon}>
                   <Popup>
@@ -445,8 +660,7 @@ const GpsTrackingTrail = ({
                   </Popup>
                 </Marker>
               )}
-              
-              {/* End marker */}
+
               {positions.length > 1 && (
                 <Marker position={positions[positions.length - 1]} icon={endIcon}>
                   <Popup>
@@ -465,26 +679,16 @@ const GpsTrackingTrail = ({
                   </Popup>
                 </Marker>
               )}
-              
-              {/* Direction arrows at regular intervals */}
-              {trailData
-                .filter((record, idx) => idx % Math.max(1, Math.floor(trailData.length / 10)) === 0)
-                .filter(record => record.gps?.latitude && record.gps?.longitude && record.gps?.direction)
-                .map((record, idx) => (
-                  <Marker
-                    key={`dir-${idx}`}
-                    position={[record.gps.latitude, record.gps.longitude]}
-                    icon={createDirectionIcon(record.gps.direction || 0)}
-                  >
-                    <Popup>
-                      <div className="text-sm">
-                        <div className="font-bold mb-1">Direction: {record.gps.direction}°</div>
-                        <div>Speed: {record.gps.speed || 0} km/h</div>
-                        <div>Time: {formatTime(record.gps.time)}</div>
-                      </div>
-                    </Popup>
-                  </Marker>
-                ))}
+
+              {mapPointRecords.length > 0 && (
+                <GpsTrailPointsLayer
+                  key={recordsLayerKey}
+                  records={mapPointRecords}
+                  radius={6}
+                  allPointsMode={showLatLngLabels}
+                  onRendered={handleMapMarkersRendered}
+                />
+              )}
             </MapContainer>
           </div>
         </div>
@@ -498,16 +702,22 @@ const GpsTrackingTrail = ({
         </div>
       )}
 
-      {/* Data Points Table */}
-      {trailData.length > 0 && (
+      {/* Data Points Table — always shown; map points controlled by checkbox above */}
+      {validRecords.length > 0 && (
         <div className="bg-white rounded-xl shadow-lg overflow-hidden border border-gray-200">
-          <div className="p-4 border-b border-gray-200">
+          <div className="p-4 border-b border-gray-200 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-lg font-semibold text-gray-900">GPS Data Points</h2>
+            <span className="text-xs text-gray-500">
+              {validRecords.length} rows
+              {dedupedTrailData.length < trailData.length &&
+                ` (duplicates removed from ${trailData.length} raw)`}
+            </span>
           </div>
           <div className="max-h-[400px] overflow-auto">
             <table className="min-w-full text-sm">
               <thead className="bg-gray-100 sticky top-0 z-10">
                 <tr className="text-left text-gray-700">
+                  <th className="px-4 py-3 font-semibold w-12">#</th>
                   <th className="px-4 py-3 font-semibold">Time</th>
                   <th className="px-4 py-3 font-semibold">Latitude</th>
                   <th className="px-4 py-3 font-semibold">Longitude</th>
@@ -517,10 +727,14 @@ const GpsTrackingTrail = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {trailData.map((record, idx) => {
+                {validRecords.map((record, idx) => {
                   const gps = record.gps || {};
+                  const rowKey = `${record._id ?? ''}-${gps.time ?? idx}-${gps.latitude}-${gps.longitude}`;
                   return (
-                    <tr key={idx} className="hover:bg-blue-50">
+                    <tr key={rowKey} className="hover:bg-blue-50">
+                      <td className="px-4 py-2 whitespace-nowrap text-gray-400 font-mono text-xs">
+                        {idx + 1}
+                      </td>
                       <td className="px-4 py-2 whitespace-nowrap">{gps.time ? formatTime(gps.time) : '—'}</td>
                       <td className="px-4 py-2 font-mono">{(gps.latitude ?? 0).toFixed(6)}</td>
                       <td className="px-4 py-2 font-mono">{(gps.longitude ?? 0).toFixed(6)}</td>

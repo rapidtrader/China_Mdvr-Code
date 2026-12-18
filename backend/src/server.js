@@ -10,7 +10,7 @@ const { testConnection, initializeDatabase, closeDatabase } = require('./mongodb
 const User = require('./models/User');
 const Hmi32Latest = require('./models/Hmi32Latest');
 const TbtrackVehicle = require('./models/TbtrackVehicle');
-const { saveDeviceData, saveGpsData, saveDeviceStatusData, getGpsData, getAllGpsHistoryFromDb, getDeviceData, getDeviceStatusData, saveUserLogin, getUserByUsername, getAllUsers } = require('./services/dataService');
+const { saveDeviceData, saveGpsData, saveDeviceStatusData, getGpsData, getAllGpsHistoryFromDb, getGpsTrailFromDb, getDeviceData, getDeviceStatusData, saveUserLogin, getUserByUsername, getAllUsers } = require('./services/dataService');
 const { Server: SocketIOServer } = require('socket.io');
 const SuctionSession = require('./models/SuctionSession');
 const RuntimeData = require('./models/RuntimeData');
@@ -1258,6 +1258,12 @@ app.post('/api/gps/latest', async (req, res) => {
 });
 
 // GPS history from MongoDB gps_data (all stored rows, newest first)
+const parseOptionalInt = (value) => {
+  if (value === undefined || value === '') return undefined;
+  const n = parseInt(String(value), 10);
+  return Number.isFinite(n) ? n : undefined;
+};
+
 const handleGpsHistoryFromDb = async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
@@ -1272,14 +1278,25 @@ const handleGpsHistoryFromDb = async (req, res) => {
       req.query.limit !== undefined && req.query.limit !== ''
         ? req.query.limit
         : req.body?.limit;
-    const limit =
-      limitRaw !== undefined && limitRaw !== ''
-        ? parseInt(String(limitRaw), 10)
-        : undefined;
+    const limit = parseOptionalInt(limitRaw);
 
-    const payload = await getAllGpsHistoryFromDb(
-      Number.isFinite(limit) && limit > 0 ? limit : undefined
-    );
+    const deviceId = req.query.deviceId || req.body?.deviceId;
+    const fromGpsTime = parseOptionalInt(req.query.from ?? req.body?.from);
+    const toGpsTime = parseOptionalInt(req.query.to ?? req.body?.to);
+
+    let payload;
+    if (deviceId) {
+      payload = await getGpsTrailFromDb({
+        deviceId: String(deviceId),
+        fromGpsTime,
+        toGpsTime,
+        limit: limit && limit > 0 ? limit : 20000
+      });
+    } else {
+      payload = await getAllGpsHistoryFromDb(
+        limit && limit > 0 ? limit : undefined
+      );
+    }
 
     res.json({
       success: true,

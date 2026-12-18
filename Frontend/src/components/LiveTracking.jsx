@@ -9,7 +9,15 @@ const LiveTracking = () => {
     return <Navigate to="/login" replace />;
   }
 
-  return <GpsTrackingTrail token={token} autoSelectDevice showBackButton={false} />;
+  return (
+    <GpsTrackingTrail
+      token={token}
+      autoSelectDevice
+      showBackButton={false}
+      defaultTimeRange="24h"
+      showMapPointsToggle
+    />
+  );
 };
 
 export default LiveTracking;

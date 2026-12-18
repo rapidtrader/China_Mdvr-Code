@@ -169,6 +169,24 @@ const getAllGpsHistoryFromDb = async (limit) => {
   };
 };
 
+const getGpsTrailFromDb = async ({ deviceId, fromGpsTime, toGpsTime, limit }) => {
+  const rows = await GpsData.findTrailByDeviceId(deviceId, {
+    fromGpsTime,
+    toGpsTime,
+    limit
+  });
+  const list = formatGpsDocumentsAsApiList(rows);
+  return {
+    code: 200,
+    message: 'success',
+    ts: Math.floor(Date.now() / 1000),
+    data: {
+      list,
+      total: list.length
+    }
+  };
+};
+
 // Get GPS data from MongoDB
 const getGpsData = async (username) => {
   try {
@@ -337,6 +355,7 @@ module.exports = {
   saveDeviceStatusData,
   getGpsData,
   getAllGpsHistoryFromDb,
+  getGpsTrailFromDb,
   getDeviceData,
   getDeviceStatusData,
   saveUserLogin,

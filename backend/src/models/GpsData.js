@@ -86,6 +86,29 @@ class GpsData {
     return result;
   }
 
+  /** Trail points for one device, oldest first (indexed on deviceId + gpsTime). */
+  static async findTrailByDeviceId(deviceId, options = {}) {
+    const { fromGpsTime, toGpsTime, limit = 20000 } = options;
+    const db = require('../mongodb').getDatabase();
+    const collection = db.collection(this.collection);
+
+    const query = { deviceId: String(deviceId) };
+    if (fromGpsTime != null || toGpsTime != null) {
+      query.gpsTime = {};
+      if (fromGpsTime != null) query.gpsTime.$gte = fromGpsTime;
+      if (toGpsTime != null) query.gpsTime.$lte = toGpsTime;
+    }
+
+    const cap =
+      limit != null && Number.isFinite(limit) && limit > 0 ? limit : 20000;
+
+    return collection
+      .find(query)
+      .sort({ gpsTime: 1 })
+      .limit(cap)
+      .toArray();
+  }
+
   /** Full history from gps_data, newest first. Caps bulk reads unless GPS_HISTORY_MAX_DOCS=0 (no limit). */
   static async findAllSortedDescending(requestedLimit) {
     const db = require('../mongodb').getDatabase();
