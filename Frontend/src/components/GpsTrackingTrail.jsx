@@ -87,16 +87,75 @@ const MapBounds = ({ positions }) => {
   return null;
 };
 
-const GpsTrackingTrail = ({ deviceId, token, onBack }) => {
+const GpsTrackingTrail = ({
+  deviceId: deviceIdProp,
+  token,
+  onBack,
+  showBackButton = true,
+  autoSelectDevice = false,
+}) => {
   const [trailData, setTrailData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedTimeRange, setSelectedTimeRange] = useState('all'); // 'all', '1h', '6h', '24h', '7d'
   const [endPointAddress, setEndPointAddress] = useState('');
+  const [deviceIds, setDeviceIds] = useState([]);
+  const [activeDeviceId, setActiveDeviceId] = useState(deviceIdProp || '');
 
   useEffect(() => {
+    setActiveDeviceId(deviceIdProp || '');
+  }, [deviceIdProp]);
+
+  useEffect(() => {
+    if (!autoSelectDevice || deviceIdProp || !token) return;
+
+    let cancelled = false;
+
+    const loadDevices = async () => {
+      try {
+        setLoading(true);
+        setError('');
+        const response = await fetch(apiUrl('/api/devices'), {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+        });
+        const deviceData = await response.json();
+        const list = deviceData.data?.data?.list || deviceData.data?.list || [];
+
+        if (cancelled) return;
+
+        if (!deviceData.success || list.length === 0) {
+          setError('No devices found');
+          setLoading(false);
+          return;
+        }
+
+        const ids = list.map((d) => d.deviceId);
+        setDeviceIds(ids);
+        setActiveDeviceId(ids[0]);
+      } catch (err) {
+        if (!cancelled) {
+          setError('Network error. Please try again.');
+          console.error('Trail device fetch error:', err);
+          setLoading(false);
+        }
+      }
+    };
+
+    loadDevices();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [autoSelectDevice, deviceIdProp, token]);
+
+  useEffect(() => {
+    if (!token || !activeDeviceId) return;
     fetchTrailData();
-  }, [deviceId, token, selectedTimeRange]);
+  }, [activeDeviceId, token, selectedTimeRange]);
 
   const fetchTrailData = async () => {
     try {
@@ -117,7 +176,7 @@ const GpsTrackingTrail = ({ deviceId, token, onBack }) => {
         const allHistory = historyResult.data?.data?.list || [];
         
         // Filter by device ID
-        const deviceHistory = allHistory.filter(record => record.deviceId === deviceId);
+        const deviceHistory = allHistory.filter(record => record.deviceId === activeDeviceId);
         
         // Filter by time range
         const now = Date.now();
@@ -246,12 +305,15 @@ const GpsTrackingTrail = ({ deviceId, token, onBack }) => {
             <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded relative mb-4" role="alert">
               <span className="block sm:inline">{error}</span>
             </div>
-            <button
-              onClick={onBack}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded"
-            >
-              Go Back
-            </button>
+            {showBackButton && onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded"
+              >
+                Go Back
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -263,23 +325,41 @@ const GpsTrackingTrail = ({ deviceId, token, onBack }) => {
       {/* Header */}
       <div className="mb-6 sm:mb-8">
         <div className="flex items-center mb-4">
-          <button
-            onClick={onBack}
-            className="mr-4 p-2 rounded-lg hover:bg-gray-100 transition-colors"
-          >
-            <svg className="w-6 h-6 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-            </svg>
-          </button>
+          {showBackButton && onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="mr-4 p-2 rounded-lg hover:bg-gray-100 transition-colors"
+              aria-label="Go back"
+            >
+              <svg className="w-6 h-6 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+          )}
           <div>
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
               GPS Tracking Trail
             </h1>
             <p className="text-gray-600 mt-2 text-sm sm:text-base lg:text-lg">
-              Device: {deviceId} • {trailData.length} data points
+              Device: {activeDeviceId} • {trailData.length} data points
             </p>
           </div>
         </div>
+        {deviceIds.length > 1 && (
+          <select
+            value={activeDeviceId}
+            onChange={(e) => setActiveDeviceId(e.target.value)}
+            className="mt-2 w-full max-w-xs px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
+            aria-label="Select device"
+          >
+            {deviceIds.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {/* Time Range Selector */}

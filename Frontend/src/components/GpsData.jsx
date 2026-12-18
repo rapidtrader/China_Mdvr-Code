@@ -4,6 +4,78 @@ import { reverseGeocode } from '../utils/geocode';
 import GpsTrackingTrail from './GpsTrackingTrail';
 import { useMdvrLive } from '../hooks/useMdvrLive';
 
+const GPS_TONES = {
+  green: { card: 'border-emerald-100 bg-emerald-50', bar: 'bg-emerald-500', icon: 'bg-emerald-100 text-emerald-600' },
+  blue: { card: 'border-blue-100 bg-blue-50', bar: 'bg-blue-500', icon: 'bg-blue-100 text-blue-600' },
+  amber: { card: 'border-amber-100 bg-amber-50', bar: 'bg-amber-400', icon: 'bg-amber-100 text-amber-600' },
+  red: { card: 'border-rose-100 bg-rose-50', bar: 'bg-rose-500', icon: 'bg-rose-100 text-rose-500' },
+  purple: { card: 'border-purple-100 bg-purple-50', bar: 'bg-purple-500', icon: 'bg-purple-100 text-purple-600' },
+};
+
+const StatIcon = ({ name, className = 'w-5 h-5' }) => {
+  const common = {
+    className,
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    viewBox: '0 0 24 24',
+  };
+
+  if (name === 'location') {
+    return (
+      <svg {...common}>
+        <path d="M12 21s7-6.1 7-11a7 7 0 10-14 0c0 4.9 7 11 7 11z" />
+        <circle cx="12" cy="10" r="2.5" />
+      </svg>
+    );
+  }
+  if (name === 'bolt') {
+    return (
+      <svg {...common}>
+        <path d="M13 10V3L4 14h7v7l9-11h-7z" />
+      </svg>
+    );
+  }
+  if (name === 'moving') {
+    return (
+      <svg {...common}>
+        <path d="M7 17L17 7M17 7H8M17 7v9" />
+      </svg>
+    );
+  }
+  if (name === 'alarm') {
+    return (
+      <svg {...common}>
+        <path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+};
+
+const StatCard = ({ tone, icon, label, value }) => {
+  const t = GPS_TONES[tone];
+  return (
+    <div className={`relative overflow-hidden rounded-2xl border ${t.card} flex items-center gap-4 pl-5 pr-4 py-4`}>
+      <span className={`absolute left-0 top-0 h-full w-1.5 ${t.bar}`} />
+      <span className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${t.icon}`}>
+        <StatIcon name={icon} />
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm text-gray-500">{label}</p>
+        <p className="text-2xl font-bold text-gray-900 truncate">{value}</p>
+      </div>
+    </div>
+  );
+};
+
 const GpsData = () => {
   const [gpsData, setGpsData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -212,24 +284,21 @@ const GpsData = () => {
   // Render Live View
   if (viewMode === 'live') {
     return (
-      <div className="min-h-screen bg-white p-4 sm:p-6 lg:p-8">
+      <div className="w-full px-4 sm:px-6 lg:px-8 py-6">
         {/* Header */}
-        <div className="mb-6 sm:mb-8">
-          <div className="flex items-center mb-4">
-            <button
-              onClick={handleBackToCards}
-              className="mr-4 p-2 rounded-lg hover:bg-gray-100 transition-colors"
-            >
-              <svg className="w-6 h-6 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-            </button>
-            <div>
-              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-                Live GPS Tracking
-              </h1>
-              <p className="text-gray-600 mt-2 text-sm sm:text-base lg:text-lg">Real-time location monitoring of all devices</p>
-            </div>
+        <div className="rounded-2xl border border-gray-200 bg-white px-5 sm:px-6 py-5 mb-5 flex items-center gap-4">
+          <button
+            onClick={handleBackToCards}
+            className="p-2 rounded-lg hover:bg-gray-100 text-gray-600 transition-colors shrink-0"
+            aria-label="Back"
+          >
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+              <path d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">Live GPS Tracking</h1>
+            <p className="text-sm text-gray-500">Real-time location monitoring of all devices</p>
           </div>
         </div>
 
@@ -386,28 +455,25 @@ const GpsData = () => {
   // Render History View
   if (viewMode === 'history') {
     return (
-      <div className="min-h-screen bg-white p-4 sm:p-6 lg:p-8">
+      <div className="w-full px-4 sm:px-6 lg:px-8 py-6">
         {/* Header */}
-        <div className="mb-6 sm:mb-8">
-          <div className="flex items-center mb-4">
-            <button
-              onClick={handleBackToCards}
-              className="mr-4 p-2 rounded-lg hover:bg-gray-100 transition-colors"
-            >
-              <svg className="w-6 h-6 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-            </button>
-            <div>
-              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-                GPS History
-              </h1>
-              <p className="text-gray-600 mt-2 text-sm sm:text-base lg:text-lg">
-                {historyLoading
-                  ? 'Loading from MongoDB collection gps_data…'
-                  : `All GPS records stored in MongoDB (${historyData.length} rows)`}
-              </p>
-            </div>
+        <div className="rounded-2xl border border-gray-200 bg-white px-5 sm:px-6 py-5 mb-5 flex items-center gap-4">
+          <button
+            onClick={handleBackToCards}
+            className="p-2 rounded-lg hover:bg-gray-100 text-gray-600 transition-colors shrink-0"
+            aria-label="Back"
+          >
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+              <path d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">GPS History</h1>
+            <p className="text-sm text-gray-500">
+              {historyLoading
+                ? 'Loading from MongoDB collection gps_data…'
+                : `All GPS records stored in MongoDB (${historyData.length} rows)`}
+            </p>
           </div>
         </div>
 
@@ -504,208 +570,121 @@ const GpsData = () => {
 
   // Default Card Selection View
   return (
-    <div className="min-h-screen bg-white p-4 sm:p-6 lg:p-8 mt-16 sm:mt-0">
-      {/* Header Section */}
-      <div className="mb-6 sm:mb-8">
-        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center mb-2 space-y-4 sm:space-y-0">
-          <div>
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-              GPS Data Module
-            </h1>
-            <p className="text-gray-600 mt-2 text-sm sm:text-base lg:text-lg">
-              {socketLive ? 'Live socket connected — GPS updates every few seconds' : 'Connecting live socket…'}
-            </p>
-          </div>
-          <button
-            onClick={handleRefresh}
-            className="bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white font-semibold py-2 sm:py-3 px-4 sm:px-6 rounded-xl flex items-center shadow-lg transform transition-all duration-200 hover:scale-105 text-sm sm:text-base"
-          >
-            <svg className="w-4 h-4 sm:w-5 sm:h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
-            <span className="hidden sm:inline">Refresh Data</span>
-            <span className="sm:hidden">Refresh</span>
-          </button>
+    <div className="w-full px-4 sm:px-6 lg:px-8 py-6">
+      {/* Header */}
+      <div className="rounded-2xl border border-gray-200 bg-white px-5 sm:px-6 py-5 mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">GPS Data Module</h1>
+          <p className="flex items-center gap-2 text-sm text-gray-500">
+            <span className={`w-2 h-2 rounded-full ${socketLive ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`} />
+            {socketLive ? 'Live socket connected — GPS updates every few seconds' : 'Connecting live socket…'}
+          </p>
         </div>
+        <button
+          onClick={handleRefresh}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white font-semibold py-2.5 px-5 text-sm shadow-md shadow-purple-200 transition-colors"
+        >
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+            <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          Refresh Data
+        </button>
       </div>
 
       {/* GPS Statistics Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 lg:gap-6 mb-6 sm:mb-8">
-        <div className="bg-gradient-to-br from-white to-blue-50 border border-blue-100 rounded-2xl shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
-          <div className="p-6">
-            <div className="flex items-center">
-              <div className="flex-shrink-0">
-                <div className="w-12 h-12 bg-gradient-to-br from-green-500 to-green-600 rounded-xl flex items-center justify-center shadow-lg">
-                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                  </svg>
-                </div>
-              </div>
-              <div className="ml-5 w-0 flex-1">
-                <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">Total Devices</dt>
-                  <dd className="text-2xl font-bold text-gray-900">{gpsData.length}</dd>
-                </dl>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-white to-blue-50 border border-blue-100 rounded-2xl shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
-          <div className="p-6">
-            <div className="flex items-center">
-              <div className="flex-shrink-0">
-                <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center shadow-lg">
-                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                  </svg>
-                </div>
-              </div>
-              <div className="ml-5 w-0 flex-1">
-                <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">ACC ON</dt>
-                  <dd className="text-2xl font-bold text-gray-900">
-                    {gpsData.filter(device => device.gps?.statusFlags?.acc).length}
-                  </dd>
-                </dl>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-white to-yellow-50 border border-yellow-100 rounded-2xl shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
-          <div className="p-6">
-            <div className="flex items-center">
-              <div className="flex-shrink-0">
-                <div className="w-12 h-12 bg-gradient-to-br from-yellow-500 to-orange-500 rounded-xl flex items-center justify-center shadow-lg">
-                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-                  </svg>
-                </div>
-              </div>
-              <div className="ml-5 w-0 flex-1">
-                <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">Moving</dt>
-                  <dd className="text-2xl font-bold text-gray-900">
-                    {gpsData.filter(device => device.gps?.statusFlags?.moving).length}
-                  </dd>
-                </dl>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-white to-red-50 border border-red-100 rounded-2xl shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
-          <div className="p-6">
-            <div className="flex items-center">
-              <div className="flex-shrink-0">
-                <div className="w-12 h-12 bg-gradient-to-br from-red-500 to-red-600 rounded-xl flex items-center justify-center shadow-lg">
-                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.732-.833-2.502 0L4.268 18.5c-.77.833.192 2.5 1.732 2.5z" />
-                  </svg>
-                </div>
-              </div>
-              <div className="ml-5 w-0 flex-1">
-                <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">Alarms</dt>
-                  <dd className="text-2xl font-bold text-gray-900">
-                    {gpsData.filter(device => {
-                      const alarms = device.gps?.alarmFlags;
-                      return alarms && Object.values(alarms).some(alarm => alarm === true);
-                    }).length}
-                  </dd>
-                </dl>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-white to-purple-50 border border-purple-100 rounded-2xl shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
-          <div className="p-6">
-            <div className="flex items-center">
-              <div className="flex-shrink-0">
-                <div className="w-12 h-12 bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl flex items-center justify-center shadow-lg">
-                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                </div>
-              </div>
-              <div className="ml-5 w-0 flex-1">
-                <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">GPS Signal</dt>
-                  <dd className="text-2xl font-bold text-gray-900">
-                    {gpsData.filter(device => device.gps?.statusFlags?.gpsPositioned).length}
-                  </dd>
-                </dl>
-              </div>
-            </div>
-          </div>
-        </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 mb-5">
+        <StatCard tone="green" icon="location" label="Total Devices" value={gpsData.length} />
+        <StatCard
+          tone="blue"
+          icon="bolt"
+          label="ACC ON"
+          value={gpsData.filter((device) => device.gps?.statusFlags?.acc).length}
+        />
+        <StatCard
+          tone="amber"
+          icon="moving"
+          label="Moving"
+          value={gpsData.filter((device) => device.gps?.statusFlags?.moving).length}
+        />
+        <StatCard
+          tone="red"
+          icon="alarm"
+          label="Alarms"
+          value={
+            gpsData.filter((device) => {
+              const alarms = device.gps?.alarmFlags;
+              return alarms && Object.values(alarms).some((alarm) => alarm === true);
+            }).length
+          }
+        />
+        <StatCard
+          tone="purple"
+          icon="clock"
+          label="GPS Signal"
+          value={gpsData.filter((device) => device.gps?.statusFlags?.gpsPositioned).length}
+        />
       </div>
 
       {/* Selection Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-6 sm:gap-8">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
         {/* Live Card */}
-        <div 
+        <div
           onClick={handleLiveClick}
-          className="bg-gradient-to-br from-blue-50 to-blue-100 border-2 border-blue-200 rounded-2xl shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:scale-105 cursor-pointer overflow-hidden group"
+          className="rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50 via-white to-purple-50 overflow-hidden cursor-pointer group hover:shadow-lg transition-shadow duration-300"
         >
-          <div className="p-8">
-            <div className="flex flex-col items-center text-center">
-              <div className="w-20 h-20 bg-gradient-to-br from-blue-500 to-blue-600 rounded-2xl flex items-center justify-center shadow-lg mb-6 group-hover:scale-110 transition-transform duration-300">
-                <svg className="w-10 h-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+          <div className="p-8 flex flex-col items-center text-center">
+            <div className="w-16 h-16 rounded-2xl bg-white shadow-md flex items-center justify-center mb-5 group-hover:scale-105 transition-transform duration-300">
+              <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+                  <path d="M13 10V3L4 14h7v7l9-11h-7z" />
                 </svg>
-              </div>
-              <h2 className="text-2xl font-bold text-gray-900 mb-3">Live Tracking</h2>
-              <p className="text-gray-600 mb-6 leading-relaxed">
-                View real-time GPS data from all your devices. See current locations, speed, and status updates instantly.
-              </p>
-              <div className="flex items-center text-blue-600 font-semibold">
-                <span>View Live Data</span>
-                <svg className="w-5 h-5 ml-2 group-hover:translate-x-1 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                </svg>
-              </div>
+              </span>
             </div>
+            <h2 className="text-2xl font-bold text-gray-900 mb-3">Live Tracking</h2>
+            <p className="text-gray-500 mb-6 leading-relaxed max-w-md">
+              View real-time GPS data from all your devices. See current locations, speed, and status updates instantly.
+            </p>
+            <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-blue-600 to-purple-600 text-white font-semibold px-5 py-2.5 shadow-md">
+              View Live Data
+              <svg className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-300" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+                <path d="M9 5l7 7-7 7" />
+              </svg>
+            </span>
           </div>
-          <div className="bg-gradient-to-r from-blue-600 to-blue-700 p-4">
-            <div className="flex justify-between items-center text-white">
-              <span className="text-sm font-medium">Active Devices</span>
-              <span className="text-xl font-bold">{gpsData.length}</span>
-            </div>
+          <div className="flex items-center justify-between bg-blue-100/70 px-6 py-4">
+            <span className="text-sm font-semibold text-gray-600">Active Devices</span>
+            <span className="text-lg font-bold text-gray-900">{gpsData.length}</span>
           </div>
         </div>
 
         {/* History Card */}
-        <div 
+        <div
           onClick={handleHistoryClick}
-          className="bg-gradient-to-br from-purple-50 to-purple-100 border-2 border-purple-200 rounded-2xl shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:scale-105 cursor-pointer overflow-hidden group"
+          className="rounded-2xl border border-purple-100 bg-gradient-to-br from-purple-50 via-pink-50 to-purple-100 overflow-hidden cursor-pointer group hover:shadow-lg transition-shadow duration-300"
         >
-          <div className="p-8">
-            <div className="flex flex-col items-center text-center">
-              <div className="w-20 h-20 bg-gradient-to-br from-purple-500 to-purple-600 rounded-2xl flex items-center justify-center shadow-lg mb-6 group-hover:scale-110 transition-transform duration-300">
-                <svg className="w-10 h-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          <div className="p-8 flex flex-col items-center text-center">
+            <div className="w-16 h-16 rounded-2xl bg-white shadow-md flex items-center justify-center mb-5 group-hover:scale-105 transition-transform duration-300">
+              <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-fuchsia-500 to-purple-600 flex items-center justify-center text-white">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
                 </svg>
-              </div>
-              <h2 className="text-2xl font-bold text-gray-900 mb-3">History</h2>
-              <p className="text-gray-600 mb-6 leading-relaxed">
-                Browse historical GPS data and tracking records. View past locations, routes, and device history.
-              </p>
-              <div className="flex items-center text-purple-600 font-semibold">
-                <span>View History</span>
-                <svg className="w-5 h-5 ml-2 group-hover:translate-x-1 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                </svg>
-              </div>
+              </span>
             </div>
+            <h2 className="text-2xl font-bold text-gray-900 mb-3">History</h2>
+            <p className="text-gray-500 mb-6 leading-relaxed max-w-md">
+              Browse historical GPS data and tracking records. View past locations, routes, and device history.
+            </p>
+            <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 text-purple-700 font-semibold px-5 py-2.5">
+              View History
+              <svg className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-300" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+                <path d="M9 5l7 7-7 7" />
+              </svg>
+            </span>
           </div>
-          <div className="bg-gradient-to-r from-purple-600 to-purple-700 p-4">
-            <div className="flex justify-between items-center text-white">
-              <span className="text-sm font-medium">Source</span>
-              <span className="text-xl font-bold">MongoDB · gps_data</span>
-            </div>
+          <div className="flex items-center justify-between bg-purple-200/60 px-6 py-4">
+            <span className="text-sm font-semibold text-gray-600">Source</span>
+            <span className="text-lg font-bold text-gray-900">MongoDB · gps_data</span>
           </div>
         </div>
       </div>
