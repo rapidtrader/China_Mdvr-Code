@@ -86,6 +86,25 @@ class DeviceStatus {
     return result;
   }
 
+  static async getLatestPerDeviceByUsername(username) {
+    const db = require('../mongodb').getDatabase();
+    const collection = db.collection(this.collection);
+
+    return collection
+      .aggregate([
+        { $match: { username } },
+        { $sort: { created_at: -1 } },
+        {
+          $group: {
+            _id: '$deviceId',
+            latestStatus: { $first: '$$ROOT' },
+          },
+        },
+        { $replaceRoot: { newRoot: '$latestStatus' } },
+      ])
+      .toArray();
+  }
+
   static async getLatestStatusForDevices(deviceIds) {
     const db = require('../mongodb').getDatabase();
     const collection = db.collection(this.collection);

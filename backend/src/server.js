@@ -10,7 +10,7 @@ const { testConnection, initializeDatabase, closeDatabase } = require('./mongodb
 const User = require('./models/User');
 const Hmi32Latest = require('./models/Hmi32Latest');
 const TbtrackVehicle = require('./models/TbtrackVehicle');
-const { saveDeviceData, saveGpsData, saveDeviceStatusData, getGpsData, getAllGpsHistoryFromDb, getGpsTrailFromDb, getDeviceData, getDeviceStatusData, saveUserLogin, getUserByUsername, getAllUsers } = require('./services/dataService');
+const { saveDeviceData, saveGpsData, saveDeviceStatusData, getGpsData, getAllGpsHistoryFromDb, getGpsTrailFromDb, getDeviceData, getDeviceStatusData, getLatestDeviceStatusFromDb, saveUserLogin, getUserByUsername, getAllUsers } = require('./services/dataService');
 const { Server: SocketIOServer } = require('socket.io');
 const SuctionSession = require('./models/SuctionSession');
 const RuntimeData = require('./models/RuntimeData');
@@ -989,12 +989,64 @@ app.get('/api/devices/db/:username', async (req, res) => {
   }
 });
 
+const DEVICE_LIST_TIMEOUT_MS = Number(process.env.VENDOR_DEVICES_TIMEOUT_MS || 8000);
+
+const fetchVendorDeviceList = async (token) => {
+  const primaryUrl = `${VENDOR_API_BASE}/api/v1/device/getList`;
+  const headers = { 'X-Token': token, 'Content-Type': 'application/json' };
+
+  try {
+    const response = await axios.get(primaryUrl, {
+      headers,
+      timeout: DEVICE_LIST_TIMEOUT_MS,
+    });
+    if (response.data?.data?.list || response.data?.code === 200) {
+      return response;
+    }
+  } catch (primaryError) {
+    console.warn('Primary device list failed:', primaryError.message);
+  }
+
+  if (process.env.DEVICES_PROBE_ENDPOINTS !== '1') {
+    return null;
+  }
+
+  const endpoints = [
+    `${VENDOR_API_BASE}/api/v1/device/list`,
+    `${VENDOR_API_BASE}/api/v1/devices`,
+    `${VENDOR_API_BASE}/api/v1/user/devices`,
+    `${VENDOR_API_BASE}/api/v1/vehicle/getList`,
+    `${VENDOR_API_BASE}/api/v1/vehicle/list`,
+  ];
+
+  const authMethods = [
+    headers,
+    { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    { Authorization: token, 'Content-Type': 'application/json' },
+    { token, 'Content-Type': 'application/json' },
+  ];
+
+  for (const endpoint of endpoints) {
+    for (const authHeaders of authMethods) {
+      try {
+        const response = await axios.get(endpoint, {
+          headers: authHeaders,
+          timeout: DEVICE_LIST_TIMEOUT_MS,
+        });
+        return response;
+      } catch {
+        /* try next */
+      }
+    }
+  }
+
+  return null;
+};
+
 // Device list endpoint
 app.get('/api/devices', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    
-    console.log('Device API called with token:', token ? 'Token present' : 'No token');
     
     if (!token) {
       return res.status(401).json({
@@ -1003,61 +1055,13 @@ app.get('/api/devices', async (req, res) => {
       });
     }
 
-    // Make request to external API with token
-    console.log('Making request to device API...');
-    console.log('Token being used:', token.substring(0, 50) + '...');
-    
-    // Try different API endpoints and authentication methods
-    let response;
-    const endpoints = [
-      'http://www.chinamdvr.com:9337/api/v1/device/getList',
-      'http://www.chinamdvr.com:9337/api/v1/device/list',
-      'http://www.chinamdvr.com:9337/api/v1/devices',
-      'http://www.chinamdvr.com:9337/api/v1/user/devices',
-      'http://www.chinamdvr.com:9337/api/v1/vehicle/getList',
-      'http://www.chinamdvr.com:9337/api/v1/vehicle/list'
-    ];
-    
-    const authMethods = [
-      { headers: { 'X-Token': token, 'Content-Type': 'application/json' } },
-      { headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } },
-      { headers: { 'Authorization': token, 'Content-Type': 'application/json' } },
-      { headers: { 'token': token, 'Content-Type': 'application/json' } }
-    ];
-
-    for (const endpoint of endpoints) {
-      console.log(`Trying endpoint: ${endpoint}`);
-      for (const authMethod of authMethods) {
-        try {
-          console.log(`Trying auth method:`, Object.keys(authMethod.headers));
-          response = await axios.get(endpoint, {
-            ...authMethod,
-            timeout: 10000
-          });
-          console.log(`Success with endpoint: ${endpoint}`);
-          break;
-        } catch (error) {
-          console.log(`Failed with ${endpoint} and auth ${Object.keys(authMethod.headers).join(', ')}`);
-          if (error.response?.status !== 404) {
-            // If it's not a 404, the endpoint exists but auth failed, so continue trying auth methods
-            continue;
-          }
-        }
-      }
-      if (response) break;
-    }
+    const response = await fetchVendorDeviceList(token);
 
     // If we got a successful response from external API, save the data
     if (response) {
-      console.log('Device API response successful:', response.data);
-      
-      // Save device data to database (using a test username for now)
-      try {
-        await saveDeviceData('Apitest1', response.data);
-        console.log('Device data saved to database from external API');
-      } catch (dbError) {
+      saveDeviceData('Apitest1', response.data).catch((dbError) => {
         console.error('Failed to save device data to database:', dbError.message);
-      }
+      });
       
       res.json({
         success: true,
@@ -1318,6 +1322,29 @@ app.post('/api/gps/history/db', handleGpsHistoryFromDb);
 app.get('/api/gps/mongo-history', handleGpsHistoryFromDb);
 app.post('/api/gps/mongo-history', handleGpsHistoryFromDb);
 
+// Latest device status from Mongo (fast initial paint for /status page)
+app.get('/api/device/status/db', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token) {
+      return res.status(401).json({ success: false, message: 'Token is required' });
+    }
+
+    const payload = await getLatestDeviceStatusFromDb('Apitest1');
+    if (!payload?.data?.list?.length) {
+      return res.json({ success: true, data: null, cached: false });
+    }
+
+    res.json({ success: true, data: payload, cached: true });
+  } catch (error) {
+    console.error('Device status DB error:', error.message);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load cached device status',
+    });
+  }
+});
+
 // Device status endpoint
 app.post('/api/device/states', async (req, res) => {
   try {
@@ -1344,28 +1371,20 @@ app.post('/api/device/states', async (req, res) => {
     // Make request to external device status API
     console.log('Making request to device status API...');
     const response = await axios.post(
-      'http://www.chinamdvr.com:9337/api/v1/device/states',
+      vendorStatusUrl(),
       { deviceIds },
       {
         headers: {
           'X-Token': token,
           'Content-Type': 'application/json'
         },
-        timeout: 10000
+        timeout: Number(process.env.VENDOR_STATUS_TIMEOUT_MS || 8000)
       }
     );
-    
-    console.log('Device status API response:', response.data);
 
-    // Save real device status data to database
-    try {
-      console.log('Attempting to save device status data:', response.data);
-      await saveDeviceStatusData('Apitest1', response.data);
-      console.log('Device status data saved to database successfully');
-    } catch (dbError) {
+    saveDeviceStatusData('Apitest1', response.data).catch((dbError) => {
       console.error('Failed to save device status data to database:', dbError.message);
-      console.error('Full error details:', dbError);
-    }
+    });
 
     res.json({
       success: true,

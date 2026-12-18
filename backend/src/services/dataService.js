@@ -253,6 +253,25 @@ const getDeviceData = async (username) => {
   }
 };
 
+const getLatestDeviceStatusFromDb = async (username = 'Apitest1') => {
+  const rows = await DeviceStatus.getLatestPerDeviceByUsername(username);
+  if (!rows.length) return null;
+  return {
+    code: 200,
+    message: 'success',
+    ts: Date.now(),
+    data: {
+      list: rows.map((status) => ({
+        deviceId: status.deviceId,
+        state: status.state,
+        accState: status.accState,
+        updated_at: status.updated_at,
+      })),
+      total: rows.length,
+    },
+  };
+};
+
 // Get device status data from MongoDB
 const getDeviceStatusData = async (username) => {
   try {
@@ -358,6 +377,7 @@ module.exports = {
   getGpsTrailFromDb,
   getDeviceData,
   getDeviceStatusData,
+  getLatestDeviceStatusFromDb,
   saveUserLogin,
   getUserByUsername,
   getAllUsers
