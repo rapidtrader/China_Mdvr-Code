@@ -13,44 +13,21 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
 });
 
-// Start marker icon (green)
-const startIcon = L.divIcon({
-  className: 'start-marker',
-  html: `<div style="
-    width: 24px;
-    height: 24px;
-    background: #10B981;
-    border: 3px solid white;
-    border-radius: 50%;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.3);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: white;
-    font-weight: bold;
-    font-size: 12px;
-  ">S</div>`,
-  iconSize: [24, 24],
-  iconAnchor: [12, 12],
+// Start: red flag at trail origin (static, no blink)
+const startFlagIcon = L.divIcon({
+  className: 'trail-start-flag-marker',
+  html: `<div class="trail-start-flag" aria-hidden="true">
+    <span class="trail-start-flag-pole"></span>
+    <span class="trail-start-flag-cloth"></span>
+  </div>`,
+  iconSize: [32, 40],
+  iconAnchor: [6, 38],
 });
 
-// End marker icon (red)
+// End marker (red “E”, blinks)
 const endIcon = L.divIcon({
-  className: 'end-marker',
-  html: `<div style="
-    width: 24px;
-    height: 24px;
-    background: #EF4444;
-    border: 3px solid white;
-    border-radius: 50%;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.3);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: white;
-    font-weight: bold;
-    font-size: 12px;
-  ">E</div>`,
+  className: 'trail-end-marker',
+  html: `<div class="trail-end-marker-dot">E</div>`,
   iconSize: [24, 24],
   iconAnchor: [12, 12],
 });
@@ -649,10 +626,10 @@ const GpsTrackingTrail = ({
               />
 
               {positions.length > 0 && (
-                <Marker position={positions[0]} icon={startIcon}>
+                <Marker position={positions[0]} icon={startFlagIcon} zIndexOffset={1000}>
                   <Popup>
                     <div className="text-sm">
-                      <div className="font-bold mb-1">Start Point</div>
+                      <div className="font-bold mb-1">Start (red flag)</div>
                       <div>Time: {stats?.startTime}</div>
                       <div>Lat: {positions[0][0].toFixed(6)}</div>
                       <div>Lng: {positions[0][1].toFixed(6)}</div>
@@ -662,7 +639,7 @@ const GpsTrackingTrail = ({
               )}
 
               {positions.length > 1 && (
-                <Marker position={positions[positions.length - 1]} icon={endIcon}>
+                <Marker position={positions[positions.length - 1]} icon={endIcon} zIndexOffset={900}>
                   <Popup>
                     <div className="text-sm">
                       <div className="font-bold mb-1">End Point</div>

@@ -82,6 +82,75 @@ code {
 }
 
 /* GPS trail map — Lat/Lng labels on points when "show all" is ticked */
+/* GPS trail — blinking red flag at start */
+.leaflet-div-icon.trail-start-flag-marker {
+  background: transparent;
+  border: none;
+}
+
+.trail-start-flag {
+  position: relative;
+  width: 32px;
+  height: 40px;
+  display: block;
+}
+
+.trail-start-flag-pole {
+  position: absolute;
+  left: 5px;
+  bottom: 0;
+  width: 3px;
+  height: 36px;
+  background: linear-gradient(180deg, #4b5563, #1f2937);
+  border-radius: 2px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.trail-start-flag-cloth {
+  position: absolute;
+  left: 8px;
+  top: 4px;
+  width: 0;
+  height: 0;
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
+  border-left: 22px solid #dc2626;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25));
+}
+
+.leaflet-div-icon.trail-end-marker {
+  background: transparent;
+  border: none;
+}
+
+.trail-end-marker-dot {
+  width: 24px;
+  height: 24px;
+  background: #ef4444;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  animation: trail-end-marker-blink 1.1s ease-in-out infinite;
+}
+
+@keyframes trail-end-marker-blink {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 8px rgba(239, 68, 68, 0.9);
+  }
+  50% {
+    opacity: 0.4;
+    box-shadow: 0 0 2px rgba(239, 68, 68, 0.35);
+  }
+}
+
 .leaflet-tooltip.gps-trail-latlng-tooltip {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
